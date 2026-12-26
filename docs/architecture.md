@@ -51,6 +51,23 @@ The core should use common Kotlin APIs. Platform-specific keyboard event
 translation belongs in the adapter. Initial supported integrations are Android
 and JVM Desktop.
 
+## Dependency policy
+
+Every non-standard dependency has a consumer-facing reason. The core stays
+dependency-free so that hosts can adopt it without pulling a UI or
+concurrency stack into their application.
+
+| Module | Dependency | Consumer-facing reason |
+| --- | --- | --- |
+| `keymap-core` | none | The core resolves key sequences synchronously on the host thread, so it needs no coroutines, no Flow, and no platform APIs. |
+| `keymap-compose` | `compose.runtime` | Required to bind the adapter to the composition lifecycle and to cancel pending sequences when the modifier leaves the composition. |
+| `keymap-compose` | `compose.ui` | Required to observe key events in the preview phase and to convert a platform key event into a normalized stroke. |
+| `keymap-compose` | `kotlinx-coroutines-core` | Required to schedule the pending-sequence timeout that resolves a leader key when the host clock passes the deadline. |
+| `examples` | `compose.foundation`, `compose.runtime`, `compose.ui` | Required only to render the sample user interface; the examples are not published as a library. |
+
+`kotlinx-coroutines-test` is a test-only dependency of `keymap-compose` and
+never reaches a published artifact.
+
 ## Runtime model
 
 A host supplies a keymap configuration containing bindings from a key sequence

@@ -18,6 +18,8 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 
 class KeymapEventBridgeTest {
@@ -29,7 +31,7 @@ class KeymapEventBridgeTest {
         val claimed = bridge.dispatch(
             result = KeymapResult.Resolved(ActionId.of("tasks.create"), SPACE_SEQUENCE),
             onAction = { dispatched += it },
-            nowMillis = 0L,
+            nowMillis = { 0L },
             scope = CoroutineScope(Dispatchers.Unconfined),
         )
 
@@ -49,7 +51,7 @@ class KeymapEventBridgeTest {
                     fallbackActionId = ActionId.of("help.open"),
                 ),
             onAction = { dispatched += it },
-            nowMillis = 0L,
+            nowMillis = { 0L },
             scope = CoroutineScope(Dispatchers.Unconfined),
         )
 
@@ -65,7 +67,7 @@ class KeymapEventBridgeTest {
         val claimed = bridge.dispatch(
             result = KeymapResult.Unmatched,
             onAction = { dispatched += it },
-            nowMillis = 0L,
+            nowMillis = { 0L },
             scope = CoroutineScope(Dispatchers.Unconfined),
         )
 
@@ -73,12 +75,45 @@ class KeymapEventBridgeTest {
         dispatched shouldBe emptyList()
     }
 
+    @Test
+    fun `should resolve a pending sequence when the host clock passes the deadline`() =
+        runTest {
+            val runtime =
+                FakeRuntime(
+                    advanceTimeResult =
+                        KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE),
+                )
+            val bridge = KeymapEventBridge(runtime)
+            val dispatched = mutableListOf<ActionId>()
+            var now = 1_000L
+
+            val claimed = bridge.dispatch(
+                result = KeymapResult.Pending(sequence = SPACE_SEQUENCE, deadlineMillis = 1_500L),
+                onAction = { dispatched += it },
+                nowMillis = { now },
+                scope = this,
+            )
+
+            claimed shouldBe true
+            dispatched shouldBe emptyList()
+
+            now = 1_500L
+            delay(1_000L)
+
+            dispatched shouldContainExactly listOf(ActionId.of("leader.idle"))
+            runtime.advancedAt shouldBe 1_500L
+        }
+
     private companion object {
         val SPACE_SEQUENCE: KeySequence = KeySequence(listOf(KeyStroke(KeyId.named("SPACE"))))
     }
 }
 
-private class FakeRuntime : KeymapRuntime {
+private class FakeRuntime(
+    private val advanceTimeResult: KeymapResult = KeymapResult.Unmatched,
+) : KeymapRuntime {
+    var advancedAt: Long? = null
+
     override val configVersion: Long = 1L
     override val activeConfig: KeymapConfig = KeymapConfig(emptyList(), 500L)
     override val pending: PendingSequence? = null
@@ -90,7 +125,10 @@ private class FakeRuntime : KeymapRuntime {
         nowMillis: Long,
     ): KeymapResult = KeymapResult.Unmatched
 
-    override fun advanceTime(nowMillis: Long): KeymapResult = KeymapResult.Unmatched
+    override fun advanceTime(nowMillis: Long): KeymapResult {
+        advancedAt = nowMillis
+        return advanceTimeResult
+    }
 
     override fun cancel(): KeymapResult = KeymapResult.Unmatched
 

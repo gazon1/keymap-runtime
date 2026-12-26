@@ -63,7 +63,7 @@ public fun Modifier.keymapHandler(
 ): Modifier = composed(
     inspectorInfo = debugInspectorInfo { name = "keymapHandler" },
 ) {
-    val bridge = remember(runtime) { KeymapEventBridge(runtime) }
+    val bridge = remember(runtime, nowMillis) { KeymapEventBridge(runtime) }
     val scope = rememberCoroutineScope()
 
     DisposableEffect(runtime) {
@@ -74,7 +74,7 @@ public fun Modifier.keymapHandler(
     }
 
     onPreviewKeyEvent { event ->
-        bridge.handle(event, scopePath, context, onAction, nowMillis(), scope)
+        bridge.handle(event, scopePath, context, onAction, nowMillis, scope)
     }
 }
 
@@ -100,7 +100,7 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
         scopePath: ScopePath,
         context: ContextId,
         onAction: (ActionId) -> Unit,
-        nowMillis: Long,
+        nowMillis: () -> Long,
         scope: CoroutineScope,
     ): Boolean {
         if (event.type != KeyEventType.KeyDown) {
@@ -112,7 +112,7 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
             input = KeyInput(eventId = nextEventId(), stroke = stroke),
             scopePath = scopePath,
             context = context,
-            nowMillis = nowMillis,
+            nowMillis = nowMillis(),
         )
         return dispatch(result, onAction, nowMillis, scope)
     }
@@ -125,7 +125,7 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
     internal fun dispatch(
         result: KeymapResult,
         onAction: (ActionId) -> Unit,
-        nowMillis: Long,
+        nowMillis: () -> Long,
         scope: CoroutineScope,
     ): Boolean = when (result) {
         is KeymapResult.Resolved -> {
@@ -154,14 +154,14 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
 
     private fun scheduleTimeout(
         deadlineMillis: Long,
-        nowMillis: Long,
+        nowMillis: () -> Long,
         onAction: (ActionId) -> Unit,
         scope: CoroutineScope,
     ) {
-        val delayMillis = (deadlineMillis - nowMillis).coerceAtLeast(0L)
+        val delayMillis = (deadlineMillis - nowMillis()).coerceAtLeast(0L)
         timeoutJob = scope.launch {
             delay(delayMillis)
-            val result = runtime.advanceTime(monotonicNowMillis())
+            val result = runtime.advanceTime(nowMillis())
             if (result is KeymapResult.Resolved) {
                 onAction(result.actionId)
             }
