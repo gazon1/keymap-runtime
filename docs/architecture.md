@@ -10,6 +10,8 @@ of actions.
 The initial consumers are Android and JVM Desktop applications. No iOS or
 Native target is in scope.
 
+The normative public API and input semantics are specified in [Core API and Keyboard Semantics](api-contract.md). That document is the implementation contract for the core; this file remains the high-level architecture overview.
+
 ## Responsibility boundary
 
 ### This library owns
