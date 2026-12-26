@@ -105,14 +105,16 @@ public object KeymapValidator {
         config.scopes.forEach { scope ->
             scope.bindings.groupBy { it.sequence }.forEach { (sequence, bindings) ->
                 if (bindings.size > 1) {
+                    val actions = bindings.map { it.actionId.value }.distinct().sorted()
                     diagnostics += KeymapDiagnostic(
                         severity = DiagnosticSeverity.ERROR,
                         kind = ConflictKind.DUPLICATE_SEQUENCE,
                         scopeId = scope.id,
                         sequence = sequence,
-                        message = "Sequence '${sequence.describe()}' is bound " +
+                        message = "Sequence '${sequence.toNotation()}' is bound " +
                             "${bindings.size} times in scope " +
-                            "'${scope.id.value}'",
+                            "'${scope.id.value}'" +
+                            " to actions " + actions.joinToString(),
                     )
                 }
             }
@@ -134,7 +136,7 @@ public object KeymapValidator {
                     kind = ConflictKind.SHADOWS_ANCESTOR,
                     scopeId = scope.id,
                     sequence = binding.sequence,
-                    message = "Binding '${binding.sequence.describe()}' in scope " +
+                    message = "Binding '${binding.sequence.toNotation()}' in scope " +
                         "'${scope.id.value}' shadows an " +
                         "identical ancestor binding",
                 )
@@ -145,7 +147,7 @@ public object KeymapValidator {
     private val DIAGNOSTIC_ORDER: Comparator<KeymapDiagnostic> =
         compareBy(
             { it.scopeId?.value ?: "" },
-            { it.sequence?.describe() ?: "" },
+            { it.sequence?.toNotation() ?: "" },
             { it.kind.name },
             { it.message },
         )
@@ -167,10 +169,4 @@ internal fun ScopeDefinition.ancestors(config: KeymapConfig): List<ScopeId> {
         current = config.scope(current)?.parentId
     }
     return result
-}
-
-internal fun KeySequence.describe(): String = strokes.joinToString(" ") { stroke ->
-    val modifiers = stroke.modifiers.sortedBy { it.name }.joinToString("+") { it.name.lowercase() }
-    val key = stroke.key.value
-    if (modifiers.isEmpty()) key else "$modifiers+$key"
 }

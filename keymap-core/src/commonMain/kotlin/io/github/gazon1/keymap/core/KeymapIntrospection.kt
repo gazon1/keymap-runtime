@@ -81,18 +81,5 @@ public object KeymapIntrospection {
         config: KeymapConfig,
         scopePath: ScopePath,
         prefix: KeySequence,
-    ): List<KeySequence> {
-        val matched = prefix.strokes
-        scopePath.ids.asReversed().forEach { scopeId ->
-            val scope = config.scope(scopeId) ?: return@forEach
-            val candidates = scope.bindings
-                .filter { it.sequence.strokes.size > matched.size }
-                .filter { it.sequence.strokes.take(matched.size) == matched }
-                .map { it.sequence }
-            if (candidates.isNotEmpty()) {
-                return candidates
-            }
-        }
-        return emptyList()
-    }
+    ): List<KeySequence> = KeymapResolver.continuations(config, scopePath, prefix.strokes)
 }

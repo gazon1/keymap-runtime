@@ -68,4 +68,22 @@ class KeyModelTest {
         assertFailsWith<IllegalArgumentException> { parseKeySequence("Ctrl+") }
         assertFailsWith<IllegalArgumentException> { parseKeySequence("K+") }
     }
+
+    fun `should reject modifier keys as stroke keys`() {
+        assertFailsWith<IllegalArgumentException> { KeyId.named("CONTROL") }
+        assertFailsWith<IllegalArgumentException> { KeyId.named("Shift") }
+    }
+
+    @Test
+    fun `should compare sequences structurally`() {
+        parseKeySequence("Space t c") shouldBe
+            KeySequence(
+                listOf(
+                    KeyStroke(KeyId.named("SPACE")),
+                    KeyStroke(KeyId.character('t'.code)),
+                    KeyStroke(KeyId.character('c'.code)),
+                ),
+            )
+        (parseKeySequence("Space t c") == parseKeySequence("Space t d")) shouldBe false
+    }
 }

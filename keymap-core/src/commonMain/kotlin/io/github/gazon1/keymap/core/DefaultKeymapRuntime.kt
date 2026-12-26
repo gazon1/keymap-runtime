@@ -159,48 +159,19 @@ public class DefaultKeymapRuntime(config: KeymapConfig) : KeymapRuntime {
     }
 
     private fun fallbackActionOf(pending: PendingState): ActionId? =
-        config.scope(pending.scopeId)
-            ?.bindings
-            ?.firstOrNull { it.sequence == pending.sequence }
-            ?.actionId
+        KeymapResolver.fallbackAction(config, pending.scopeId, pending.sequence)
 
     private fun findMatch(
         scopePath: ScopePath,
         matchedSoFar: List<KeyStroke>,
         stroke: KeyStroke,
-    ): Match? {
-        scopePath.ids.asReversed().forEach { scopeId ->
-            val scope = config.scope(scopeId) ?: return@forEach
-            val candidates = scope.bindings.filter { binding ->
-                binding.sequence.strokes.size > matchedSoFar.size &&
-                    binding.sequence.strokes.take(matchedSoFar.size) == matchedSoFar &&
-                    binding.sequence.strokes[matchedSoFar.size] == stroke
-            }
-            if (candidates.isEmpty()) {
-                return@forEach
-            }
-            val expectedSize = matchedSoFar.size + 1
-            val complete = candidates.firstOrNull { it.sequence.strokes.size == expectedSize }
-            val longer = candidates.any { it.sequence.strokes.size > expectedSize }
-            return Match(scopeId, complete?.actionId, longer)
+    ): Match? =
+        KeymapResolver.resolve(config, scopePath, matchedSoFar, stroke)?.let { match ->
+            Match(match.scopeId, match.actionId, match.hasLongerCandidates)
         }
-        return null
-    }
 
-    private fun candidates(scopePath: ScopePath, prefix: KeySequence): List<KeySequence> {
-        val matchedSoFar = prefix.strokes
-        scopePath.ids.asReversed().forEach { scopeId ->
-            val scope = config.scope(scopeId) ?: return@forEach
-            val scopeCandidates = scope.bindings.filter { binding ->
-                binding.sequence.strokes.size > matchedSoFar.size &&
-                    binding.sequence.strokes.take(matchedSoFar.size) == matchedSoFar
-            }
-            if (scopeCandidates.isNotEmpty()) {
-                return scopeCandidates.map { it.sequence }
-            }
-        }
-        return emptyList()
-    }
+    private fun candidates(scopePath: ScopePath, prefix: KeySequence): List<KeySequence> =
+        KeymapResolver.continuations(config, scopePath, prefix.strokes)
 
     private fun isValidScopePath(scopePath: ScopePath): Boolean {
         var expectedParent: ScopeId? = null

@@ -249,7 +249,59 @@ if (!validation.isValid) {
 - `runtime.configVersion` increases with every published configuration, which
   lets a host detect that the active configuration changed.
 
-## 4. Introspection for host owned user interfaces
+## 4. Resolution and introspection
+
+### 4.1 Stateless resolution
+
+The runtime resolves strokes against the deepest scope of the active path that
+declares a candidate. The same rule is available without any runtime state, so
+that hosts and tests can resolve a stroke against a snapshot directly:
+
+```kotlin
+package io.github.gazon1.keymap.core
+
+public object KeymapResolver {
+    public fun resolve(
+        config: KeymapConfig,
+        scopePath: ScopePath,
+        matchedStrokes: List<KeyStroke>,
+        stroke: KeyStroke,
+        ownerScopeId: ScopeId? = null,
+    ): KeymapMatch?
+
+    public fun continuations(
+        config: KeymapConfig,
+        scopePath: ScopePath,
+        matchedStrokes: List<KeyStroke>,
+    ): List<KeySequence>
+
+    public fun fallbackAction(
+        config: KeymapConfig,
+        scopeId: ScopeId,
+        sequence: KeySequence,
+    ): ActionId?
+}
+
+public data class KeymapMatch(
+    public val scopeId: ScopeId,
+    public val actionId: ActionId?,
+    public val hasLongerCandidates: Boolean,
+)
+```
+
+- `resolve` returns the match of the deepest scope that declares a candidate.
+  `actionId` is set when the matched sequence is complete, and
+  `hasLongerCandidates` tells the caller that the prefix waits for a longer
+  sequence.
+- `ownerScopeId` restricts the search to the scope that started a sequence.
+  The continuation of a pending sequence never leaves its scope, so a deeper
+  scope keeps the whole sequence.
+- `continuations` lists the sequences that would continue the given prefix.
+- `fallbackAction` returns the action of a complete binding of the scope that
+  owns a pending sequence. It is the fallback of a timeout and of an invalid
+  continuation.
+
+### 4.2 Introspection for host owned user interfaces
 
 The runtime exposes stable information for a shortcut settings screen or a
 Which-key style overlay. The library does not implement those interfaces.
