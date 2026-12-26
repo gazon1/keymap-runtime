@@ -115,7 +115,7 @@ jobs:
 
       - name: Set up Android SDK
         if: matrix.target == 'android'
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Build ${{ matrix.target }}
         run: ./gradlew ${{ matrix.tasks }}
