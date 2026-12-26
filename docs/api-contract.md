@@ -283,7 +283,8 @@ Validation must be deterministic and return stable diagnostics (stable ordering 
 
 The host provides a context identity token that represents the current focus-owner/context lifecycle, in addition to the active scope path:
 
-```@JvmInline
+```kotlin
+@JvmInline
 value class ContextToken(val value: String)
 ```
 
