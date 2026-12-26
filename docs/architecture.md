@@ -66,6 +66,15 @@ The resolver returns an explicit outcome, such as:
 
 Exact public names and result types are to be decided in the API-contract issue.
 
+## Public API and semantic contract
+
+The implementation-level decisions for key identity, event phases, scope
+resolution, prefix/timeout behavior, result types, validation diagnostics,
+context cancellation, and runtime threading are specified in
+[Core API and Keyboard Semantics](api-contract.md). That document is the
+normative contract for issues #4–#7; this overview remains the high-level
+architecture boundary.
+
 ## Required semantics
 
 1. **No implicit focus ownership.** The library never requests, moves, or restores
