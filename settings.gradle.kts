@@ -11,7 +11,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "kotlin-kmp-library"
+rootProject.name = "keymap-runtime"
 
 includeBuild("build-logic")
 
