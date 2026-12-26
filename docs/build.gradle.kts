@@ -6,12 +6,12 @@ plugins {
 }
 
 dependencies {
-    dokka(project(":lib"))
-    dokka(project(":examples"))
+    dokka(project(":keymap-core"))
+    dokka(project(":keymap-compose"))
 }
 
 dokka {
-    moduleName.set("Kotlin Multiplatform Library Template")
+    moduleName.set("Keymap Runtime")
     dokkaPublications.html {
         outputDirectory = layout.projectDirectory.dir("public/apidocs")
     }

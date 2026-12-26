@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.compose)
     application
     id("detekt-convention")
     id("dokka-convention")
@@ -19,17 +20,20 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
     }
 }
 
+application {
+    mainClass.set("io.github.gazon1.keymap.examples.KeymapExamplesKt")
+}
+
 dependencies {
-    implementation(project(":lib"))
-    implementation(libs.kotlinx.serialization.json)
-    implementation(libs.slf4j.simple)
+    implementation(project(":keymap-core"))
+    implementation(project(":keymap-compose"))
+    implementation(libs.compose.runtime)
+    implementation(libs.compose.ui)
+    implementation(libs.compose.foundation)
 
     testImplementation(kotlin("test"))
     testImplementation(libs.kotest.runner.junit5)
     testImplementation(libs.kotest.assertions.core)
-    testImplementation(libs.mockk)
-    testImplementation(libs.assertj.core)
-    testRuntimeOnly(libs.bytebuddy)
 }
 
 tasks.withType<Test>().configureEach {

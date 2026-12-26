@@ -22,7 +22,14 @@ tasks.register<Jar>(name = "dokkaJavadocJar") {
 afterEvaluate {
     tasks.withType<Jar>().matching { it.name.endsWith("SourcesJar") }.configureEach {
         eachFile {
-            val prefixes = listOf("commonMain/", "jvmMain/", "commonTest/", "jvmTest/")
+            val prefixes = listOf(
+                "commonMain/",
+                "commonTest/",
+                "jvmMain/",
+                "jvmTest/",
+                "androidMain/",
+                "androidUnitTest/",
+            )
             for (prefix in prefixes) {
                 if (path.startsWith(prefix)) {
                     path = path.removePrefix(prefix)
@@ -58,8 +65,8 @@ configure<MavenPublishBaseExtension> {
     pom {
         name.set(project.name)
         description.set(project.description)
-        url.set("https://github.com/yourusername/kotlin-kmp-library")
-        inceptionYear.set("2024")
+        url.set("https://github.com/gazon1/keymap-runtime")
+        inceptionYear.set("2026")
 
         licenses {
             license {
@@ -70,16 +77,16 @@ configure<MavenPublishBaseExtension> {
 
         developers {
             developer {
-                id = "yourusername"
-                name = "Your Name"
-                url = "https://github.com/yourusername"
+                id.set("gazon1")
+                name.set("Drobin Max")
+                url.set("https://github.com/gazon1")
             }
         }
 
         scm {
-            connection.set("scm:git:git://github.com/yourusername/kotlin-kmp-library.git")
-            developerConnection.set("scm:git:ssh://github.com/yourusername/kotlin-kmp-library.git")
-            url.set("https://github.com/yourusername/kotlin-kmp-library")
+            connection.set("scm:git:git://github.com/gazon1/keymap-runtime.git")
+            developerConnection.set("scm:git:ssh://github.com/gazon1/keymap-runtime.git")
+            url.set("https://github.com/gazon1/keymap-runtime")
         }
     }
 }

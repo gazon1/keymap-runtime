@@ -38,10 +38,14 @@ must not depend on an application's command types or UI model.
 ## Proposed artifacts and source boundaries
 
 Keep the public core independent of Compose and platform UI APIs. The Compose
-adapter is a separate integration boundary and may depend on core. Prefer two
-published artifacts (`keymap-core`, `keymap-compose`) only if the repository's
-build setup can keep that boundary clear without unnecessary module overhead.
-Do not introduce additional modules for internal packages.
+adapter is a separate integration boundary and may depend on core. The build
+realizes exactly two published artifacts:
+
+- `keymap-core` — pure Kotlin core: key model, validator, runtime, and DSL.
+- `keymap-compose` — Compose Multiplatform adapter, depends on `keymap-core`.
+
+No additional modules exist for internal packages, and no module beyond those
+two is planned.
 
 The core should use common Kotlin APIs. Platform-specific keyboard event
 translation belongs in the adapter. Initial supported integrations are Android
@@ -64,7 +68,8 @@ The resolver returns an explicit outcome, such as:
 - resolved action ID;
 - cancellation or invalid continuation.
 
-Exact public names and result types are to be decided in the API-contract issue.
+The exact public names and result types are fixed by the API contract and
+listed in [Public API](public-api.md).
 
 ## Public API and semantic contract
 
@@ -73,7 +78,8 @@ resolution, prefix/timeout behavior, result types, validation diagnostics,
 context cancellation, and runtime threading are specified in
 [Core API and Keyboard Semantics](api-contract.md). That document is the
 normative contract for issues #4–#7; this overview remains the high-level
-architecture boundary.
+architecture boundary. The consumer facing surface is described in
+[Public API](public-api.md).
 
 ## Required semantics
 

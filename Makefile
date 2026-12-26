@@ -10,7 +10,6 @@ build:
 clean:
 	@echo "Cleaning..."
 	@./gradlew clean
-	@rm -rf kotlin-js-store
 
 .PHONY: test
 test:
@@ -25,7 +24,8 @@ apidocs:
 .PHONY: lint
 lint:
 	@./gradlew spotlessCheck \
-		:lib:detekt \
+		:keymap-core:detekt \
+		:keymap-compose:detekt \
 		:examples:detekt \
 		:docs:detekt
 

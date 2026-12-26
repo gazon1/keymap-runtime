@@ -2,12 +2,14 @@ pluginManagement {
     repositories {
         gradlePluginPortal()
         mavenCentral()
+        google()
     }
 }
 
 dependencyResolutionManagement {
     repositories {
         mavenCentral()
+        google()
     }
 }
 
@@ -17,6 +19,7 @@ includeBuild("build-logic")
 
 include(
     ":docs",
-    ":lib",
+    ":keymap-core",
+    ":keymap-compose",
     ":examples",
 )

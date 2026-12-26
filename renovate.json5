@@ -10,12 +10,6 @@
   ],
   "packageRules": [
     {
-      "matchPackageNames": [
-        "com.example.library"
-      ],
-      "enabled": false
-    },
-    {
       "description": "Automatically merge minor and patch-level updates",
       "matchUpdateTypes": [
         "patch",
@@ -25,7 +19,9 @@
       "automergeType": "pr",
       "platformAutomerge": true,
       "requiredStatusChecks": [
-        "build"
+        "build",
+        "Build android",
+        "Build jvm-desktop"
       ]
     }
   ]
