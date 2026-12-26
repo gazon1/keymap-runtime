@@ -186,6 +186,10 @@ descendants waits for the configured timeout.
             val fallbackActionId: ActionId? = null,
         ) : KeymapResult
         data class InvalidInput(val reason: InvalidInputReason) : KeymapResult
+        data class ContextChanged(
+            val cancellation: Cancelled,
+            val current: KeymapResult,
+        ) : KeymapResult // claimed delegates to current.claimed
     }
 
     enum class CancelReason {
@@ -219,8 +223,11 @@ effective focus owner or active interaction context changes in a way that
 invalidates pending shortcuts. The host also supplies the active scope path.
 
 Cancellation rules:
-- Context change cancels old pending input before considering the new event;
-  the new event is processed from an empty sequence state.
+- Context change cancels old pending input before considering the new event.
+  process returns ContextChanged(cancellation, current), where cancellation
+  describes the old pending sequence and current is the result of processing
+  this event against an empty sequence state. ContextChanged.claimed delegates
+  to current.claimed, so the adapter has an unambiguous consumption decision.
 - Successful config replacement cancels pending input. Rejected replacement
   leaves active config and pending state unchanged.
 - Explicit host cancellation clears pending input.
@@ -231,12 +238,13 @@ Cancellation rules:
 - Timeout with a shorter complete binding resolves that action. Timeout without
   one returns Cancelled(TIMEOUT_WITHOUT_FALLBACK).
 
-The claimed flag is the event-consumption signal for ordinary results. For the
-invalid-continuation/fallback case, fallback resolution claims the earlier
-prefix, not the current invalid stroke. If an adapter needs independent
-per-event consumption reporting, its adapter-level result must report fallback
-dispatch and current-event consumption separately. Core never replays input
-into a text field or another handler.
+The claimed flag always describes the current input event. Pending and Resolved
+claim the event that completed or extended the prefix; Unmatched, InvalidInput,
+and Cancelled do not claim the current event. A Cancelled result may carry a
+fallbackActionId: this resolves the previously claimed shorter prefix, but does
+not consume the current invalid continuation. The host dispatches that fallback
+action separately and leaves the current event available to normal input
+handling. Core never replays input into a text field or another handler.
 
 ## 7. Conflict analysis and validation
 
