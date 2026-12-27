@@ -15,16 +15,20 @@ package io.github.gazon1.keymap.core
  * @throws IllegalArgumentException when the initial configuration is invalid.
  */
 public class DefaultKeymapRuntime(config: KeymapConfig) : KeymapRuntime {
-    private var config: KeymapConfig = config.ownedCopy()
+    private var config: KeymapConfig
     private var version: Long = 1L
     private var pendingState: PendingState? = null
     private val seenEventIds: LinkedHashSet<InputEventId> = LinkedHashSet()
 
     init {
-        val validation = KeymapValidator.validate(this.config)
+        // The configuration is validated before it is copied: a copy of an
+        // invalid configuration can fail in a constructor, and an invalid
+        // configuration must be reported, not thrown.
+        val validation = KeymapValidator.validate(config)
         require(validation.isValid) {
             "Initial configuration is invalid: " + validation.errors.joinToString { it.message }
         }
+        this.config = config.ownedCopy()
     }
 
     override val configVersion: Long get() = version
@@ -100,12 +104,13 @@ public class DefaultKeymapRuntime(config: KeymapConfig) : KeymapRuntime {
     }
 
     override fun replaceConfig(config: KeymapConfig): ValidationResult {
-        val candidate = config.ownedCopy()
-        val validation = KeymapValidator.validate(candidate)
+        // The candidate is validated before it is copied, so an invalid
+        // configuration is reported instead of failing in a constructor.
+        val validation = KeymapValidator.validate(config)
         if (!validation.isValid) {
             return validation
         }
-        this.config = candidate
+        this.config = config.ownedCopy()
         version += 1
         pendingState = null
         return validation

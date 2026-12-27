@@ -1,7 +1,9 @@
 package io.github.gazon1.keymap.core
 
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 
 class DefaultKeymapRuntimeTest {
     private val global = ScopeDefinition(
@@ -522,6 +524,48 @@ class DefaultKeymapRuntimeTest {
             scopePath = globalPath,
             scopeId = ScopeId("global"),
             deadlineMillis = 600,
+        )
+    }
+
+    @Test
+    fun `should reject a replacement whose sequence was emptied after construction`() {
+        val runtime = runtime()
+        runtime.press("Space", nowMillis = 100, eventId = 1)
+
+        val result = runtime.replaceConfig(configWithEmptiedSequence())
+
+        result.isValid shouldBe false
+        runtime.configVersion shouldBe 1L
+        runtime.activeConfig shouldBe config
+        runtime.pending shouldBe PendingSequence(
+            sequence = parseKeySequence("Space"),
+            scopePath = globalPath,
+            scopeId = ScopeId("global"),
+            deadlineMillis = 600,
+        )
+    }
+
+    @Test
+    fun `should reject an initial configuration whose sequence was emptied after construction`() {
+        val error = assertFailsWith<IllegalArgumentException> {
+            DefaultKeymapRuntime(configWithEmptiedSequence())
+        }
+
+        error.message shouldContain "Initial configuration is invalid"
+    }
+
+    private fun configWithEmptiedSequence(): KeymapConfig {
+        val strokes = mutableListOf(KeyStroke(KeyId.character('k'.code)))
+        val sequence = KeySequence(strokes)
+        strokes.clear()
+        return KeymapConfig(
+            scopes = listOf(
+                ScopeDefinition(
+                    id = ScopeId("global"),
+                    parentId = null,
+                    bindings = listOf(Binding(sequence, ActionId.of("tasks.create"))),
+                ),
+            ),
         )
     }
 }

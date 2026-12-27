@@ -103,6 +103,15 @@ public object KeymapValidator {
 
     private fun validateBindings(config: KeymapConfig, diagnostics: MutableList<KeymapDiagnostic>) {
         config.scopes.forEach { scope ->
+            scope.bindings.filter { it.sequence.strokes.isEmpty() }.forEach {
+                diagnostics += KeymapDiagnostic(
+                    severity = DiagnosticSeverity.ERROR,
+                    kind = ConflictKind.INVALID_BINDING,
+                    scopeId = scope.id,
+                    sequence = it.sequence,
+                    message = "A binding of scope '${scope.id.value}' has an empty key sequence",
+                )
+            }
             scope.bindings.groupBy { it.sequence }.forEach { (sequence, bindings) ->
                 if (bindings.size > 1) {
                     diagnostics += KeymapDiagnostic(

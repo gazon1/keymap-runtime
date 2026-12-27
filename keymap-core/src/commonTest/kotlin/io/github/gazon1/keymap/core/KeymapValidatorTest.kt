@@ -52,6 +52,21 @@ class KeymapValidatorTest {
     }
 
     @Test
+    fun `should reject a binding whose sequence was emptied after construction`() {
+        val strokes = mutableListOf(KeyStroke(KeyId.character('k'.code)))
+        val sequence = KeySequence(strokes)
+        strokes.clear()
+        val scope = global.copy(
+            bindings = listOf(Binding(sequence, ActionId.of("tasks.create"))),
+        )
+
+        val result = KeymapValidator.validate(KeymapConfig(listOf(scope)))
+
+        result.isValid shouldBe false
+        result.errors.map { it.kind } shouldContainExactly listOf(ConflictKind.INVALID_BINDING)
+    }
+
+    @Test
     fun `should warn about a shadowed ancestor binding`() {
         val child = ScopeDefinition(
             id = ScopeId("task-list"),
