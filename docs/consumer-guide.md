@@ -201,8 +201,11 @@ Column(
   focus, the focus requester, and the traversal order.
 - The adapter never executes an action: the host maps the action identifier to
   the behaviour of the application.
-- The adapter cancels the pending sequence when it leaves the composition, and
-  when the host changes the context identity.
+- The adapter cancels the pending sequence whenever it is detached from the
+  composition, and when the host changes the context identity. The cleanup is
+  repeatable: an attachment that is recreated because the scope path or the
+  context identity changed cancels the pending sequence again, so the final
+  cleanup of the modifier cancels it as well.
 
 ## 9. Introspection for host owned user interfaces
 
