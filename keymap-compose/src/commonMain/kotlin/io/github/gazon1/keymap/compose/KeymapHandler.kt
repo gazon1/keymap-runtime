@@ -22,7 +22,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.debugInspectorInfo
 import io.github.gazon1.keymap.core.ActionId
 import io.github.gazon1.keymap.core.ContextId
-import io.github.gazon1.keymap.core.InputEventId
 import io.github.gazon1.keymap.core.KeyId
 import io.github.gazon1.keymap.core.KeyInput
 import io.github.gazon1.keymap.core.KeyStroke
@@ -262,7 +261,7 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
         }
         val stroke = stroke ?: return false
         val result = runtime.process(
-            input = KeyInput(eventId = nextEventId(), stroke = stroke),
+            input = KeyInput(eventId = KeymapEventIds.next(), stroke = stroke),
             scopePath = scopePath,
             context = context,
             nowMillis = now,
@@ -366,19 +365,16 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
         }
     }
 
-    private fun keepsPending(result: KeymapResult): Boolean = when (effectiveResult(result)) {
-        is KeymapResult.Pending -> true
-        is KeymapResult.InvalidInput -> true
-        else -> false
-    }
-
-    private fun effectiveResult(result: KeymapResult): KeymapResult =
-        if (result is KeymapResult.ContextChanged) effectiveResult(result.current) else result
-
-    private fun nextEventId(): InputEventId {
-        return KeymapEventIds.next()
-    }
 }
+
+private fun keepsPending(result: KeymapResult): Boolean = when (effectiveResult(result)) {
+    is KeymapResult.Pending -> true
+    is KeymapResult.InvalidInput -> true
+    else -> false
+}
+
+private fun effectiveResult(result: KeymapResult): KeymapResult =
+    if (result is KeymapResult.ContextChanged) effectiveResult(result.current) else result
 
 /**
  * Host state a pending sequence belongs to.
