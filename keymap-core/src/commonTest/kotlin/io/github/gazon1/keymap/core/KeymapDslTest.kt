@@ -165,4 +165,128 @@ class KeymapDslTest {
         draft.config.scopes.single().bindings.map { it.actionId.value } shouldContainExactly
             listOf("tasks.create")
     }
+
+    @Test
+    fun `should report duplicate bindings of a draft`() {
+        val draft = keymapDraft {
+            scope("global") {
+                bind("Ctrl+K", action = "tasks.create")
+                bind("Ctrl+K", action = "tasks.open")
+            }
+        }
+
+        draft.isValid shouldBe false
+        draft.diagnostics.map { it.kind } shouldContainExactly
+            listOf(ConflictKind.DUPLICATE_SEQUENCE)
+    }
+
+    @Test
+    fun `should report an invalid scope tree of a specification`() {
+        val draft = keymapFrom(
+            KeymapSpec(
+                scopes = listOf(
+                    ScopeSpec(
+                        id = "child",
+                        parent = "global",
+                        bindings = listOf(BindingSpec.ByNotation("Enter", "tasks.edit")),
+                    ),
+                ),
+            ),
+        )
+
+        draft.isValid shouldBe false
+        draft.diagnostics.map { it.kind } shouldContainExactly
+            listOf(ConflictKind.INVALID_SCOPE_TREE, ConflictKind.INVALID_SCOPE_TREE)
+        draft.diagnostics.map { it.message } shouldContainExactly listOf(
+            "A configuration must declare exactly one root scope, found 0",
+            "Parent scope 'global' of scope 'child' is not declared",
+        )
+    }
+
+    @Test
+    fun `should report a missing root scope of a draft`() {
+        val draft = keymapDraft {
+            scope("first") {
+                bind("Ctrl+K", action = "tasks.create")
+            }
+            scope("second") {
+                bind("Ctrl+J", action = "tasks.open")
+            }
+        }
+
+        draft.isValid shouldBe false
+        draft.diagnostics.map { it.kind } shouldContainExactly
+            listOf(ConflictKind.INVALID_SCOPE_TREE)
+        draft.diagnostics.single().message shouldBe
+            "A configuration must declare exactly one root scope, found 2"
+    }
+
+    @Test
+    fun `should report a non positive prefix timeout of a draft`() {
+        val draft = keymapDraft(prefixTimeoutMillis = 0L) {
+            scope("global") {
+                bind("Ctrl+K", action = "tasks.create")
+            }
+        }
+
+        draft.isValid shouldBe false
+        draft.diagnostics.map { it.kind } shouldContainExactly listOf(ConflictKind.INVALID_BINDING)
+        draft.diagnostics.single().message shouldBe "Prefix timeout must be positive, was 0"
+    }
+
+    @Test
+    fun `should fail fast on a semantically invalid configuration`() {
+        assertFailsWith<IllegalArgumentException> {
+            keymap {
+                scope("global") {
+                    bind("Ctrl+K", action = "tasks.create")
+                    bind("Ctrl+K", action = "tasks.open")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `should keep a configuration with a warning valid`() {
+        val draft = keymapDraft {
+            scope("global") {
+                bind("Ctrl+K", action = "tasks.create")
+            }
+            scope("child", parent = "global") {
+                bind("Ctrl+K", action = "tasks.open")
+            }
+        }
+
+        draft.isValid shouldBe true
+        draft.diagnostics.map { it.kind } shouldContainExactly listOf(ConflictKind.SHADOWS_ANCESTOR)
+        draft.diagnostics.single().severity shouldBe DiagnosticSeverity.WARNING
+    }
+
+    @Test
+    fun `should report the same diagnostics from the dsl and from runtime data`() {
+        val fromDsl = keymapDraft {
+            scope("global") {
+                bind("Ctrl+K", action = "tasks.create")
+                bind("Ctrl+K", action = "tasks.open")
+            }
+        }
+        val fromData = keymapFrom(
+            KeymapSpec(
+                scopes = listOf(
+                    ScopeSpec(
+                        id = "global",
+                        bindings = listOf(
+                            BindingSpec.ByNotation("Ctrl+K", "tasks.create"),
+                            BindingSpec.ByNotation("Ctrl+K", "tasks.open"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        fromData.isValid shouldBe false
+        fromData.config shouldBe fromDsl.config
+        fromData.diagnostics shouldBe fromDsl.diagnostics
+        fromData.isValid shouldBe fromDsl.isValid
+    }
 }

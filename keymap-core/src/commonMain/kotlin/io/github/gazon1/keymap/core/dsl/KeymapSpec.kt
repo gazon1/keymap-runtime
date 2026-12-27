@@ -61,7 +61,7 @@ public data class KeymapSpec(
  * can reject the whole draft and keep the previously active configuration.
  *
  * @param spec specification of the configuration.
- * @return draft with the configuration and the diagnostics of the declarations.
+ * @return draft with the configuration and the diagnostics of the build.
  */
 public fun keymapFrom(spec: KeymapSpec): KeymapDraft {
     val state = BuilderState()
@@ -78,8 +78,5 @@ public fun keymapFrom(spec: KeymapSpec): KeymapDraft {
             }
         }
     }
-    return KeymapDraft(
-        config = state.build(spec.prefixTimeoutMillis),
-        diagnostics = state.diagnostics(),
-    )
+    return state.draft(spec.prefixTimeoutMillis)
 }

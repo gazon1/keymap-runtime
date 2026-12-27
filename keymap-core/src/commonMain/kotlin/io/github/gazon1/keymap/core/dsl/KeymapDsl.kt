@@ -7,6 +7,7 @@ import io.github.gazon1.keymap.core.DiagnosticSeverity
 import io.github.gazon1.keymap.core.KeySequence
 import io.github.gazon1.keymap.core.KeymapConfig
 import io.github.gazon1.keymap.core.KeymapDiagnostic
+import io.github.gazon1.keymap.core.KeymapValidator
 import io.github.gazon1.keymap.core.ScopeDefinition
 import io.github.gazon1.keymap.core.ScopeId
 import io.github.gazon1.keymap.core.parseKeySequence
@@ -15,17 +16,19 @@ import io.github.gazon1.keymap.core.parseKeySequence
  * Result of building a configuration from declarations that may be invalid.
  *
  * A draft carries the configuration built from all valid declarations plus the
- * diagnostics of the invalid ones. A host that applies user settings checks
- * [isValid] before publishing the configuration.
+ * diagnostics of the invalid ones and of the configuration itself. A host that
+ * applies user settings checks [isValid] before publishing the
+ * configuration.
  *
  * @property config configuration built from the valid declarations.
- * @property diagnostics findings of the invalid declarations.
+ * @property diagnostics findings of the invalid declarations and of the
+ *   configuration.
  */
 public data class KeymapDraft(
     public val config: KeymapConfig,
     public val diagnostics: List<KeymapDiagnostic>,
 ) {
-    /** Whether every declaration could be represented in the configuration. */
+    /** Whether the declarations and the configuration are free of errors. */
     public val isValid: Boolean
         get() = diagnostics.none { it.severity == DiagnosticSeverity.ERROR }
 }
@@ -62,7 +65,7 @@ public fun keymap(
  *
  * @param prefixTimeoutMillis time budget for a pending sequence.
  * @param block declarations of the configuration.
- * @return draft with the configuration and the diagnostics of the declarations.
+ * @return draft with the configuration and the diagnostics of the build.
  */
 public fun keymapDraft(
     prefixTimeoutMillis: Long = KeymapConfig.DEFAULT_PREFIX_TIMEOUT_MILLIS,
@@ -264,7 +267,30 @@ internal class BuilderState {
         prefixTimeoutMillis = prefixTimeoutMillis,
     )
 
-    fun diagnostics(): List<KeymapDiagnostic> = diagnostics.toList()
+    /**
+     * Builds the configuration and validates it.
+     *
+     * The declarations are checked syntactically while they are collected,
+     * and the resulting configuration is checked semantically as a whole. The
+     * strict builder fails on the first error of the configuration, the
+     * tolerant builder reports the errors of the declarations and of the
+     * configuration.
+     *
+     * @param prefixTimeoutMillis time budget for a pending sequence.
+     * @return draft with the configuration and the diagnostics of the build.
+     */
+    fun draft(prefixTimeoutMillis: Long): KeymapDraft {
+        val config = build(prefixTimeoutMillis)
+        val validation = KeymapValidator.validate(config)
+        if (strict) {
+            validation.errors.firstOrNull()?.let { error ->
+                throw IllegalArgumentException(error.message)
+            }
+            return KeymapDraft(config, validation.diagnostics)
+        }
+        val merged = (diagnostics + validation.diagnostics).distinct()
+        return KeymapDraft(config, merged)
+    }
 
     private fun parseOrReport(scopeId: String, keys: String): KeySequence? =
         try {
@@ -311,8 +337,5 @@ private fun buildConfig(
     val scope = KeymapBuilderScope()
     scope.state.strict = strict
     scope.block()
-    return KeymapDraft(
-        config = scope.state.build(prefixTimeoutMillis),
-        diagnostics = scope.state.diagnostics(),
-    )
+    return scope.state.draft(prefixTimeoutMillis)
 }

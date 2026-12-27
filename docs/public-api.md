@@ -41,6 +41,14 @@ Both variants build the very same immutable `KeymapConfig` that the runtime
 consumes. The DSL is a builder over the core model, never a second
 configuration representation.
 
+The declarations are checked while they are collected, and the resulting
+configuration is validated as a whole. `keymap { }` throws on every error of
+the resulting configuration, for example a duplicate binding, an invalid scope
+tree, or a non-positive prefix timeout. `keymapDraft { }` reports the errors
+of the declarations and of the resulting configuration as diagnostics, and
+`isValid` is false when either of them contains an error. A warning never
+makes a configuration invalid.
+
 ### 1.2 Scopes, bindings, and sequences
 
 ```kotlin
@@ -142,6 +150,11 @@ public data class KeymapDraft(
 }
 ```
 
+It applies the same validation as `keymapDraft { }`: the diagnostics of the
+draft cover the declarations and the resulting configuration, and the same
+declarations produce the same configuration and the same diagnostics through
+both paths.
+
 No user binding change requires editing source code, regenerating Kotlin, or
 recompiling the application.
 
@@ -214,7 +227,10 @@ Adapter guarantees:
   clock, never by wall-clock time.
 - An expired pending sequence is resolved before the next key event is
   processed: the adapter advances the runtime clock, dispatches the outcome of
-  the expired sequence, and only then submits the new event.
+  the expired sequence, and only then submits the new event. A change of the
+  context identity or of the scope path takes precedence over that timeout: the
+  pending sequence is cancelled first, and the fallback of the abandoned
+  sequence is not dispatched.
 
 Lifecycle boundaries:
 
@@ -331,7 +347,9 @@ The following points deserve an explicit note.
    the cancelled sequence, and only then processes the new event against an
    empty sequence state. The claimed flag of the new event therefore never
    depends on the outcome of the expired sequence, and a fallback of a
-   shorter complete binding is never lost.
+   shorter complete binding is never lost. A change of the context identity
+   or of the scope path is applied before that timeout: the pending sequence
+   is cancelled, and the fallback of the abandoned sequence is not dispatched.
 3. **Diagnostics of a rejected replacement** are returned by
    `replaceConfig` in the same order as the validation of the initial
    configuration: scope path, then sequence, then diagnostic kind.

@@ -300,11 +300,14 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
             return false
         }
         val now = nowMillis()
-        // An expired sequence is resolved before the new event is processed: the
-        // fallback of the expired sequence is dispatched first, and the new
-        // event is processed against an empty sequence state.
-        dispatchTimeout(runtime.advanceTime(now))
+        // A change of the host state cancels the pending sequence before the
+        // timeout of that sequence is resolved: the fallback of a sequence
+        // that belongs to the previous context must not be dispatched.
         updateHostContext(context, scopePath)
+        // An expired sequence is resolved before the new event is processed:
+        // the fallback of the expired sequence is dispatched first, and the
+        // new event is processed against an empty sequence state.
+        dispatchTimeout(runtime.advanceTime(now))
         if (!pressedKeys.add(key)) {
             // The key is already held down, so the event is an auto repeat. It
             // neither advances a sequence nor cancels a pending timeout.

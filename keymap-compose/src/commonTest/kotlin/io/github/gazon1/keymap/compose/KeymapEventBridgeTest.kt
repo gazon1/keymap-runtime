@@ -341,36 +341,74 @@ class KeymapEventBridgeTest {
         }
 
     @Test
-    fun `should resolve the expired sequence before an event with a new context`() = runTest {
-        val runtime = RecordingRuntime()
-        runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
-        val bridge = KeymapEventBridge(runtime)
-        val dispatched = mutableListOf<ActionId>()
-        var now = 0L
-        bridge.bind(onAction = { dispatched += it }, nowMillis = { now })
+    fun `should cancel the expired sequence of a previous context before the new event`() =
+        runTest {
+            val runtime = RecordingRuntime()
+            runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
+            val bridge = KeymapEventBridge(runtime)
+            val dispatched = mutableListOf<ActionId>()
+            var now = 0L
+            bridge.bind(onAction = { dispatched += it }, nowMillis = { now })
 
-        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+            bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
 
-        now = 500L
-        runtime.advanceTimeResult = KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
-        runtime.processResult =
-            KeymapResult.ContextChanged(
-                cancellation = KeymapResult.Cancelled(CancelReason.CONTEXT_CHANGED),
-                current = KeymapResult.Resolved(ActionId.of("tasks.create"), SPACE_SEQUENCE),
+            now = 500L
+            runtime.advanceTimeResult =
+                KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
+            runtime.processResult =
+                KeymapResult.ContextChanged(
+                    cancellation = KeymapResult.Cancelled(CancelReason.CONTEXT_CHANGED),
+                    current = KeymapResult.Resolved(ActionId.of("tasks.create"), SPACE_SEQUENCE),
+                )
+            val claimed = bridge.handleKey(
+                type = KeyEventType.KeyDown,
+                key = Key.B,
+                stroke = SPACE_STROKE,
+                scopePath = PATH,
+                context = ContextId("other"),
+                scope = this,
             )
-        val claimed = bridge.handleKey(
-            type = KeyEventType.KeyDown,
-            key = Key.B,
-            stroke = SPACE_STROKE,
-            scopePath = PATH,
-            context = ContextId("other"),
-            scope = this,
-        )
 
-        claimed shouldBe true
-        dispatched shouldContainExactly
-            listOf(ActionId.of("leader.idle"), ActionId.of("tasks.create"))
-    }
+            claimed shouldBe true
+            dispatched shouldContainExactly listOf(ActionId.of("tasks.create"))
+            runtime.pending shouldBe null
+            runtime.cancelCount shouldBe 1
+        }
+
+    @Test
+    fun `should not dispatch the fallback of an abandoned sequence when the timeout wakes up`() =
+        runTest {
+            val runtime = RecordingRuntime()
+            runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
+            runtime.advanceTimeResult =
+                KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
+            val bridge = KeymapEventBridge(runtime)
+            val dispatched = mutableListOf<ActionId>()
+            var now = 0L
+            bridge.bind(onAction = { dispatched += it }, nowMillis = { now })
+
+            bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+
+            now = 500L
+            runtime.processResult =
+                KeymapResult.Resolved(ActionId.of("tasks.create"), SPACE_SEQUENCE)
+            bridge.handleKey(
+                type = KeyEventType.KeyDown,
+                key = Key.B,
+                stroke = SPACE_STROKE,
+                scopePath = PATH,
+                context = ContextId("other"),
+                scope = this,
+            )
+
+            advanceUntilIdle()
+
+            dispatched shouldContainExactly listOf(ActionId.of("tasks.create"))
+            // The runtime is asked for the time once per key event and never
+            // by the timeout of the abandoned sequence: the job was cancelled
+            // together with the sequence.
+            runtime.advanceTimeCount shouldBe 2
+        }
 
     @Test
     fun `should call the current callback when a pending sequence times out`() = runTest {
@@ -712,6 +750,7 @@ private class RecordingRuntime : KeymapRuntime {
     var advanceTimeResult: KeymapResult = KeymapResult.Unmatched
     val processed: MutableList<KeyInput> = mutableListOf()
     var advancedAt: Long? = null
+    var advanceTimeCount: Int = 0
     var cancelCount: Int = 0
 
     private var pendingSequence: PendingSequence? = null
@@ -743,6 +782,7 @@ private class RecordingRuntime : KeymapRuntime {
     }
 
     override fun advanceTime(nowMillis: Long): KeymapResult {
+        advanceTimeCount += 1
         advancedAt = nowMillis
         val pending = pendingSequence ?: return KeymapResult.Unmatched
         if (nowMillis < pending.deadlineMillis) {

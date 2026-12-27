@@ -141,15 +141,21 @@ public object KeymapValidator {
             }
         }
     }
-
-    private val DIAGNOSTIC_ORDER: Comparator<KeymapDiagnostic> =
-        compareBy(
-            { it.scopeId?.value ?: "" },
-            { it.sequence?.describe() ?: "" },
-            { it.kind.name },
-            { it.message },
-        )
 }
+
+/**
+ * Order of the diagnostics of a validation.
+ *
+ * The order is deterministic: scope path, then sequence, then kind, then
+ * message.
+ */
+internal val DIAGNOSTIC_ORDER: Comparator<KeymapDiagnostic> =
+    compareBy(
+        { it.scopeId?.value ?: "" },
+        { it.sequence?.describe() ?: "" },
+        { it.kind.name },
+        { it.message },
+    )
 
 /**
  * Validates this configuration.
