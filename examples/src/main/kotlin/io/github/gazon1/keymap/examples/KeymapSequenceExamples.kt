@@ -4,6 +4,7 @@ import io.github.gazon1.keymap.core.CancelReason
 import io.github.gazon1.keymap.core.ContextId
 import io.github.gazon1.keymap.core.DefaultKeymapRuntime
 import io.github.gazon1.keymap.core.KeymapConfig
+import io.github.gazon1.keymap.core.KeymapDiagnostic
 import io.github.gazon1.keymap.core.KeymapResult
 import io.github.gazon1.keymap.core.KeymapValidator
 import io.github.gazon1.keymap.core.ScopeId
@@ -118,11 +119,13 @@ object KeymapSequenceExamples {
      * The diagnostics of a duplicated binding.
      *
      * The host shows the diagnostics in its settings screen and keeps the
-     * previously active configuration.
+     * previously active configuration. The diagnostics are returned as they are:
+     * the host classifies them by their severity, their kind, and the scope and
+     * the sequence they belong to.
      *
-     * @return messages of the validation diagnostics.
+     * @return the validation diagnostics of the duplicated configuration.
      */
-    fun duplicateBindingDiagnostics(): List<String> {
+    fun duplicateBindingDiagnostics(): List<KeymapDiagnostic> {
         val duplicated =
             KeymapConfig(
                 scopes =
@@ -132,7 +135,7 @@ object KeymapSequenceExamples {
                 prefixTimeoutMillis = defaultKeymap.prefixTimeoutMillis,
             )
 
-        return KeymapValidator.validate(duplicated).diagnostics.map { it.message }
+        return KeymapValidator.validate(duplicated).diagnostics
     }
 
     /**
