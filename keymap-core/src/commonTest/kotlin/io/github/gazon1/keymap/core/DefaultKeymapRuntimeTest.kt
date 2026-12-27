@@ -159,6 +159,49 @@ class DefaultKeymapRuntimeTest {
     }
 
     @Test
+    fun `should reject an empty scope path`() {
+        val runtime = runtime()
+
+        runtime.press(
+            "Ctrl+K",
+            nowMillis = 100,
+            eventId = 1,
+            scopePath = emptyScopePath(),
+        ) shouldBe KeymapResult.InvalidInput(InvalidInputReason.INVALID_SCOPE_PATH)
+    }
+
+    @Test
+    fun `should keep the active configuration and the pending state of an empty scope path`() {
+        val runtime = runtime()
+        runtime.press("Space", nowMillis = 100, eventId = 1) shouldBe
+            KeymapResult.Pending(parseKeySequence("Space"), 600)
+        val version = runtime.configVersion
+
+        runtime.press(
+            "Ctrl+K",
+            nowMillis = 200,
+            eventId = 2,
+            scopePath = emptyScopePath(),
+        ) shouldBe KeymapResult.InvalidInput(InvalidInputReason.INVALID_SCOPE_PATH)
+
+        runtime.configVersion shouldBe version
+        runtime.activeConfig shouldBe config
+        runtime.pending shouldBe PendingSequence(
+            sequence = parseKeySequence("Space"),
+            scopePath = globalPath,
+            scopeId = ScopeId("global"),
+            deadlineMillis = 600,
+        )
+    }
+
+    private fun emptyScopePath(): ScopePath {
+        val ids = mutableListOf(ScopeId("global"))
+        val path = ScopePath(ids)
+        ids.clear()
+        return path
+    }
+
+    @Test
     fun `should ignore auto repeat`() {
         val runtime = runtime()
 

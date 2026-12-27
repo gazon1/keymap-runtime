@@ -203,6 +203,11 @@ public class DefaultKeymapRuntime(config: KeymapConfig) : KeymapRuntime {
     }
 
     private fun isValidScopePath(scopePath: ScopePath): Boolean {
+        // The host supplies a non-empty root-to-leaf path, so an empty path is
+        // invalid and must not be resolved against the configuration.
+        if (scopePath.ids.isEmpty()) {
+            return false
+        }
         var expectedParent: ScopeId? = null
         var isRoot = true
         scopePath.ids.forEach { scopeId ->
