@@ -333,12 +333,7 @@ public interface KeymapRuntime {
 The implementation follows [Core API and Keyboard Semantics](api-contract.md).
 The following points deserve an explicit note.
 
-1. **Prefix relations are not reported as diagnostics.** Section 7 of the
-   contract mentions a prefix warning as informational. The validator does not
-   emit it, because the prefix behaviour is fully specified and a warning per
-   prefix pair would be noise. The contract stays authoritative; only the
-   diagnostic is omitted.
-2. **A timeout is resolved before the next event is processed.** The contract
+1. **A timeout is resolved before the next event is processed.** The contract
    describes `ContextChanged(cancellation, current)` for a context change
    only, and the implementation follows that rule: `ContextChanged` is never
    used for an expired sequence. The adapter resolves an expired sequence in a
@@ -350,10 +345,10 @@ The following points deserve an explicit note.
    shorter complete binding is never lost. A change of the context identity
    or of the scope path is applied before that timeout: the pending sequence
    is cancelled, and the fallback of the abandoned sequence is not dispatched.
-3. **Diagnostics of a rejected replacement** are returned by
+2. **Diagnostics of a rejected replacement** are returned by
    `replaceConfig` in the same order as the validation of the initial
    configuration: scope path, then sequence, then diagnostic kind.
-4. **Naming.** The contract lists proposed names. The implementation uses
+3. **Naming.** The contract lists proposed names. The implementation uses
    `KeymapConfig`, `ScopeDefinition`, `Binding`, `KeymapRuntime`,
    `DefaultKeymapRuntime`, `KeymapValidator`, and `KeymapIntrospection`; the
    semantics of each of them are the ones fixed by the contract.

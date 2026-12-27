@@ -252,7 +252,7 @@ handling. Core never replays input into a text field or another handler.
 
     enum class ConflictKind {
         DUPLICATE_SEQUENCE, EMPTY_ACTION_ID, INVALID_SCOPE_TREE,
-        INVALID_BINDING, SHADOWS_ANCESTOR
+        INVALID_BINDING, SHADOWS_ANCESTOR, PREFIX_BINDING
     }
 
     data class KeymapDiagnostic(
@@ -281,11 +281,14 @@ Errors reject replacement:
 
 Warnings accept replacement:
 - A child binding shadows an identical ancestor binding.
-- A binding prefixes another binding; this is informational, not ambiguous,
-  because prefix behavior is specified in section 5.
+- A binding of one scope prefixes a longer binding of the same scope. One
+  warning is reported per prefixed binding, with the scope of the binding and
+  the shorter sequence. This is informational, not ambiguous, because prefix
+  behavior is specified in section 5.
 
 Identical sequences in sibling scopes are valid because siblings cannot be
-active on one valid path. Different sequences sharing a prefix are valid.
+active on one valid path. Different sequences sharing a prefix are valid; a
+prefix relation inside one scope is reported as a PREFIX_BINDING warning.
 Two action IDs on one exact sequence in one scope are an error.
 
 ## 8. Snapshot replacement and threading

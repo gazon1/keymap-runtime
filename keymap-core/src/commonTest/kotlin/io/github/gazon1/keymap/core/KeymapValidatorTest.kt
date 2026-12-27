@@ -186,4 +186,195 @@ class KeymapValidatorTest {
         result.diagnostics.map { it.message } shouldBe
             KeymapValidator.validate(KeymapConfig(scopes)).diagnostics.map { it.message }
     }
+
+    @Test
+    fun `should warn about a binding that prefixes another binding of the same scope`() {
+        val scope = ScopeDefinition(
+            id = ScopeId("global"),
+            parentId = null,
+            bindings = listOf(
+                Binding(parseKeySequence("Space"), ActionId.of("help.open")),
+                Binding(parseKeySequence("Space t c"), ActionId.of("tasks.complete")),
+            ),
+        )
+
+        val result = KeymapValidator.validate(KeymapConfig(listOf(scope)))
+
+        result.isValid shouldBe true
+        result.errors.size shouldBe 0
+        result.warnings.map { it.kind } shouldContainExactly listOf(ConflictKind.PREFIX_BINDING)
+        result.warnings.map { it.severity } shouldContainExactly
+            listOf(DiagnosticSeverity.WARNING)
+        result.warnings.map { it.scopeId } shouldContainExactly listOf(ScopeId("global"))
+        result.warnings.map { it.sequence?.toNotation() } shouldContainExactly listOf("Space")
+    }
+
+    @Test
+    fun `should warn once per prefixed binding`() {
+        val scope = ScopeDefinition(
+            id = ScopeId("global"),
+            parentId = null,
+            bindings = listOf(
+                Binding(parseKeySequence("Space"), ActionId.of("help.open")),
+                Binding(parseKeySequence("Space t"), ActionId.of("tasks.open")),
+                Binding(parseKeySequence("Space t c"), ActionId.of("tasks.complete")),
+                Binding(parseKeySequence("Space x"), ActionId.of("tasks.cancel")),
+            ),
+        )
+
+        val result = KeymapValidator.validate(KeymapConfig(listOf(scope)))
+
+        result.warnings.map { it.kind }.distinct() shouldContainExactly
+            listOf(ConflictKind.PREFIX_BINDING)
+        result.warnings.map { it.sequence?.toNotation() } shouldContainExactly
+            listOf("Space", "Space t")
+    }
+
+    @Test
+    fun `should not warn about sequences without a prefix relation`() {
+        val scope = ScopeDefinition(
+            id = ScopeId("global"),
+            parentId = null,
+            bindings = listOf(
+                Binding(parseKeySequence("Ctrl+K"), ActionId.of("tasks.create")),
+                Binding(parseKeySequence("Ctrl+J"), ActionId.of("tasks.open")),
+                Binding(parseKeySequence("Alt+K"), ActionId.of("tasks.edit")),
+            ),
+        )
+
+        val result = KeymapValidator.validate(KeymapConfig(listOf(scope)))
+
+        result.isValid shouldBe true
+        result.warnings.map { it.kind } shouldContainExactly emptyList<ConflictKind>()
+    }
+
+    @Test
+    fun `should not report a prefix relation between identical sequences`() {
+        val scope = ScopeDefinition(
+            id = ScopeId("global"),
+            parentId = null,
+            bindings = listOf(
+                Binding(parseKeySequence("Space t"), ActionId.of("tasks.open")),
+                Binding(parseKeySequence("Space t"), ActionId.of("tasks.edit")),
+            ),
+        )
+
+        val result = KeymapValidator.validate(KeymapConfig(listOf(scope)))
+
+        result.isValid shouldBe false
+        result.errors.map { it.kind } shouldContainExactly listOf(ConflictKind.DUPLICATE_SEQUENCE)
+        result.warnings.map { it.kind } shouldContainExactly emptyList<ConflictKind>()
+    }
+
+    @Test
+    fun `should not report a prefix relation between different scopes`() {
+        val root = ScopeDefinition(
+            id = ScopeId("global"),
+            parentId = null,
+            bindings = listOf(Binding(parseKeySequence("Space"), ActionId.of("help.open"))),
+        )
+        val child = ScopeDefinition(
+            id = ScopeId("task-list"),
+            parentId = ScopeId("global"),
+            bindings = listOf(
+                Binding(parseKeySequence("Space t c"), ActionId.of("tasks.complete")),
+            ),
+        )
+
+        val result = KeymapValidator.validate(KeymapConfig(listOf(root, child)))
+
+        result.isValid shouldBe true
+        result.warnings.map { it.kind } shouldContainExactly emptyList<ConflictKind>()
+    }
+
+    @Test
+    fun `should not report a prefix relation between sibling scopes`() {
+        val root = ScopeDefinition(
+            id = ScopeId("global"),
+            parentId = null,
+            bindings = listOf(Binding(parseKeySequence("Space"), ActionId.of("help.open"))),
+        )
+        val first = ScopeDefinition(
+            id = ScopeId("task-list"),
+            parentId = ScopeId("global"),
+            bindings = listOf(
+                Binding(parseKeySequence("Space t c"), ActionId.of("tasks.complete")),
+            ),
+        )
+        val second = ScopeDefinition(
+            id = ScopeId("settings"),
+            parentId = ScopeId("global"),
+            bindings = listOf(
+                Binding(parseKeySequence("Space t c"), ActionId.of("settings.complete")),
+            ),
+        )
+
+        val result = KeymapValidator.validate(KeymapConfig(listOf(root, first, second)))
+
+        result.isValid shouldBe true
+        result.warnings.map { it.kind } shouldContainExactly emptyList<ConflictKind>()
+    }
+
+    @Test
+    fun `should keep the other diagnostics next to a prefix warning`() {
+        val root = ScopeDefinition(
+            id = ScopeId("global"),
+            parentId = null,
+            bindings = listOf(
+                Binding(parseKeySequence("Ctrl+K"), ActionId.of("tasks.create")),
+                Binding(parseKeySequence("Ctrl+K"), ActionId.of("tasks.edit")),
+                Binding(parseKeySequence("Space"), ActionId.of("help.open")),
+                Binding(parseKeySequence("Space t c"), ActionId.of("tasks.complete")),
+            ),
+        )
+        val child = ScopeDefinition(
+            id = ScopeId("task-list"),
+            parentId = ScopeId("global"),
+            bindings = listOf(Binding(parseKeySequence("Ctrl+K"), ActionId.of("tasks.editLocal"))),
+        )
+
+        val result = KeymapValidator.validate(KeymapConfig(listOf(root, child)))
+
+        result.isValid shouldBe false
+        result.errors.map { it.kind } shouldContainExactly listOf(ConflictKind.DUPLICATE_SEQUENCE)
+        result.warnings.map { it.kind } shouldContainExactly listOf(
+            ConflictKind.PREFIX_BINDING,
+            ConflictKind.SHADOWS_ANCESTOR,
+        )
+        result.warnings.map { it.scopeId?.value } shouldContainExactly listOf("global", "task-list")
+    }
+
+    @Test
+    fun `should report the prefix warnings the same way for any order of the declarations`() {
+        val root = ScopeDefinition(
+            id = ScopeId("global"),
+            parentId = null,
+            bindings = listOf(
+                Binding(parseKeySequence("Space"), ActionId.of("help.open")),
+                Binding(parseKeySequence("Space t c"), ActionId.of("tasks.complete")),
+                Binding(parseKeySequence("Space x"), ActionId.of("tasks.cancel")),
+            ),
+        )
+        val child = ScopeDefinition(
+            id = ScopeId("task-list"),
+            parentId = ScopeId("global"),
+            bindings = listOf(
+                Binding(parseKeySequence("Enter"), ActionId.of("tasks.editLocal")),
+                Binding(parseKeySequence("Enter a"), ActionId.of("tasks.editAll")),
+            ),
+        )
+
+        val declared = KeymapValidator.validate(KeymapConfig(listOf(root, child))).diagnostics
+        val permutedScopes = KeymapValidator.validate(KeymapConfig(listOf(child, root))).diagnostics
+        val permutedBindings = KeymapValidator.validate(
+            KeymapConfig(listOf(root.copy(bindings = root.bindings.reversed()), child)),
+        ).diagnostics
+
+        declared.map { it.kind } shouldContainExactly listOf(
+            ConflictKind.PREFIX_BINDING,
+            ConflictKind.PREFIX_BINDING,
+        )
+        permutedScopes shouldBe declared
+        permutedBindings shouldBe declared
+    }
 }

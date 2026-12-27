@@ -13,6 +13,7 @@ public enum class ConflictKind {
     INVALID_SCOPE_TREE,
     INVALID_BINDING,
     SHADOWS_ANCESTOR,
+    PREFIX_BINDING,
 }
 
 /**

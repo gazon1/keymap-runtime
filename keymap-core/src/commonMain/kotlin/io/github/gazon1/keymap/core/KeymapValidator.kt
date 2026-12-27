@@ -19,6 +19,7 @@ public object KeymapValidator {
         validateScopeTree(config, diagnostics)
         validateTimeout(config, diagnostics)
         validateBindings(config, diagnostics)
+        validatePrefixBindings(config, diagnostics)
         validateShadowing(config, diagnostics)
 
         return ValidationResult(diagnostics.sortedWith(diagnosticOrder(config)))
@@ -147,6 +148,31 @@ public object KeymapValidator {
                         "'${scope.id.value}' shadows an " +
                         "identical ancestor binding",
                 )
+            }
+        }
+    }
+
+    private fun validatePrefixBindings(
+        config: KeymapConfig,
+        diagnostics: MutableList<KeymapDiagnostic>,
+    ) {
+        config.scopes.forEach { scope ->
+            val sequences = scope.bindings.map { it.sequence }.distinct()
+            sequences.forEach { shorter ->
+                if (shorter.strokes.isEmpty()) return@forEach
+                val prefixed = sequences.any { longer ->
+                    longer.strokes.size > shorter.strokes.size && longer.startsWith(shorter)
+                }
+                if (prefixed) {
+                    diagnostics += KeymapDiagnostic(
+                        severity = DiagnosticSeverity.WARNING,
+                        kind = ConflictKind.PREFIX_BINDING,
+                        scopeId = scope.id,
+                        sequence = shorter,
+                        message = "Binding '${shorter.describe()}' in scope " +
+                            "'${scope.id.value}' prefixes another binding of the same scope",
+                    )
+                }
             }
         }
     }

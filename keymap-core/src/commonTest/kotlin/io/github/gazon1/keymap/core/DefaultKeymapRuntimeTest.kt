@@ -1,5 +1,6 @@
 package io.github.gazon1.keymap.core
 
+import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlin.test.Test
@@ -284,6 +285,60 @@ class DefaultKeymapRuntimeTest {
         runtime.press("Space", nowMillis = 100, eventId = 1)
 
         runtime.continuationCandidates().map { it.toNotation() } shouldBe listOf("Space t c")
+    }
+
+    @Test
+    fun `should accept a configuration whose only finding is a prefix warning`() {
+        val prefixed = KeymapConfig(
+            scopes = listOf(
+                ScopeDefinition(
+                    id = ScopeId("global"),
+                    parentId = null,
+                    bindings = listOf(
+                        Binding(parseKeySequence("Space"), ActionId.of("help.open")),
+                        Binding(parseKeySequence("Space t c"), ActionId.of("tasks.complete")),
+                    ),
+                ),
+            ),
+            prefixTimeoutMillis = 500,
+        )
+
+        val validation = KeymapValidator.validate(prefixed)
+
+        validation.isValid shouldBe true
+        validation.warnings.map { it.kind } shouldContainExactly listOf(ConflictKind.PREFIX_BINDING)
+
+        val runtime = DefaultKeymapRuntime(prefixed)
+        runtime.press("Space", nowMillis = 100, eventId = 1) shouldBe
+            KeymapResult.Pending(parseKeySequence("Space"), 600)
+        runtime.press("t", nowMillis = 200, eventId = 2) shouldBe
+            KeymapResult.Pending(parseKeySequence("Space t"), 700)
+        runtime.press("c", nowMillis = 300, eventId = 3) shouldBe
+            KeymapResult.Resolved(ActionId.of("tasks.complete"), parseKeySequence("Space t c"))
+    }
+
+    @Test
+    fun `should publish a replacement whose only finding is a prefix warning`() {
+        val runtime = runtime()
+        val prefixed = config.copy(
+            scopes = listOf(
+                global.copy(
+                    bindings = listOf(
+                        Binding(parseKeySequence("Ctrl+K"), ActionId.of("tasks.create")),
+                        Binding(parseKeySequence("Ctrl+K a"), ActionId.of("tasks.createAll")),
+                    ),
+                ),
+                child,
+            ),
+        )
+
+        val validation = runtime.replaceConfig(prefixed)
+
+        validation.isValid shouldBe true
+        validation.warnings.map { it.kind } shouldContainExactly listOf(ConflictKind.PREFIX_BINDING)
+        runtime.configVersion shouldBe 2
+        runtime.press("Ctrl+K", nowMillis = 100, eventId = 1) shouldBe
+            KeymapResult.Pending(parseKeySequence("Ctrl+K"), 600)
     }
 
     @Test
