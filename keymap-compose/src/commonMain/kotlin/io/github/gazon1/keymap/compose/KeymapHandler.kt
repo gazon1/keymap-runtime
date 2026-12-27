@@ -483,10 +483,18 @@ internal data class KeymapHostState(
 /**
  * Translates a Compose key event into a normalized core stroke.
  *
+ * The identity of the key is the logical symbol that the active layout
+ * produces. The platforms report that symbol already modified by the meta
+ * keys: a chord with the control key is reported as a control character, for
+ * example 0x0B for Ctrl+K, and the named keys are reported as a control
+ * character or as a space character. The adapter restores the identity of
+ * the key and reports the held modifiers separately, so that a binding that
+ * is written with the public notation describes the event of the platform.
+ *
  * @return the normalized stroke, or null when the event does not produce one.
  */
 internal fun KeyEvent.toKeyStroke(): KeyStroke? {
-    val key = characterKey() ?: return null
+    val key = logicalKeyId(key, utf16CodePoint, isCtrlPressed) ?: return null
     val modifiers = buildSet {
         if (isCtrlPressed) {
             add(KeyModifier.CTRL)
@@ -504,17 +512,81 @@ internal fun KeyEvent.toKeyStroke(): KeyStroke? {
     return KeyStroke(key, modifiers)
 }
 
-private fun KeyEvent.characterKey(): KeyId? {
-    val codePoint = utf16CodePoint
-    if (codePoint > 0) {
-        return try {
-            KeyId.character(codePoint)
-        } catch (error: IllegalArgumentException) {
-            null
-        }
+/**
+ * Logical identity of the key of a platform event.
+ *
+ * The named keys keep their identity on every platform, because the
+ * platforms report them as a control character or as a space character. Every
+ * other key is identified by the character that the active layout produces.
+ * The control modifier encodes a letter as a control character, so the
+ * letter is restored before the character is used as the identity.
+ *
+ * @param key key of the platform event.
+ * @param codePoint character that the platform reported for the key.
+ * @param ctrlPressed whether the control modifier was held with the key.
+ * @return identity of the key, or null when the event describes no character
+ *   that a binding can use.
+ */
+internal fun logicalKeyId(
+    key: Key,
+    codePoint: Int,
+    ctrlPressed: Boolean,
+): KeyId? {
+    key.toNamedKey()?.let { return it }
+    if (codePoint <= 0) {
+        return null
     }
-    return key.toNamedKey()
+    val logicalCodePoint = if (ctrlPressed) codePoint.withoutControlModifier() else codePoint
+    if (!logicalCodePoint.isLogicalCharacter()) {
+        return null
+    }
+    return try {
+        KeyId.character(logicalCodePoint)
+    } catch (error: IllegalArgumentException) {
+        null
+    }
 }
+
+/**
+ * Restores the letter that the control modifier encoded.
+ *
+ * The control characters 0x01..0x1A encode the letters A..Z, so the chord
+ * Ctrl+K is reported as 0x0B. Some platforms report the plain letter
+ * instead. Both forms describe the same key, and the letter is normalized to
+ * its uppercase form, so that the chord has the same identity on every
+ * platform.
+ */
+private fun Int.withoutControlModifier(): Int = when {
+    this in CONTROL_LETTER_FIRST..CONTROL_LETTER_LAST ->
+        this + (LETTER_A - CONTROL_LETTER_FIRST)
+
+    this in 'a'.code..'z'.code -> this - ('a'.code - LETTER_A)
+    else -> this
+}
+
+/**
+ * Whether the code point describes a character that a binding can use.
+ *
+ * The control characters and the delete character are reported for keys that
+ * produce no character of their own, and they never identify a key.
+ */
+private fun Int.isLogicalCharacter(): Boolean =
+    this >= FIRST_LOGICAL_CHARACTER && this != DELETE_CHARACTER
+
+/** First code point of the control characters that encode a letter. */
+private const val CONTROL_LETTER_FIRST = 0x01
+
+/** Last code point of the control characters that encode a letter. */
+private const val CONTROL_LETTER_LAST = 0x1A
+
+/** Code point of the letter A. */
+private const val LETTER_A = 'A'.code
+
+/** First code point of the characters that a binding can use. */
+private const val FIRST_LOGICAL_CHARACTER = 0x20
+
+/** Code point of the delete character. */
+private const val DELETE_CHARACTER = 0x7F
 
 private fun Key.toNamedKey(): KeyId? {
     val token = when (this) {
