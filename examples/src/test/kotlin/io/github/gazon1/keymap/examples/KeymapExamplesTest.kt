@@ -69,4 +69,25 @@ class KeymapExamplesTest {
 
         (result as KeymapResult.Resolved).actionId shouldBe ActionId.of("tasks.create")
     }
+
+    @Test
+    fun `should dispatch the expired sequence and the new event at the deadline`() {
+        val dispatched = mutableListOf<String>()
+        val dispatcher =
+            ActionDispatcher().apply {
+                on("help.open") { dispatched += "help.open" }
+                on("tasks.edit") { dispatched += "tasks.edit" }
+            }
+        val host =
+            ExampleHost(
+                runtime = DefaultKeymapRuntime(defaultKeymap),
+                dispatcher = dispatcher,
+            )
+
+        host.press("Space", nowMillis = 100)
+        val result = host.press("Enter", nowMillis = 600)
+
+        dispatched shouldContainExactly listOf("help.open", "tasks.edit")
+        (result as KeymapResult.Resolved).actionId shouldBe ActionId.of("tasks.edit")
+    }
 }

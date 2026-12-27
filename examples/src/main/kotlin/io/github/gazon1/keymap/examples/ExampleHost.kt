@@ -62,6 +62,11 @@ class ExampleHost(
         nowMillis: Long,
     ): KeymapResult {
         lastEventId += 1
+        // The host advances the clock before the event is submitted: an
+        // expired sequence is resolved and dispatched first, so the result
+        // of the event never depends on the outcome of the expired sequence
+        // and the event is never lost.
+        dispatch(runtime.advanceTime(nowMillis))
         val result =
             runtime.process(
                 input = KeyInput(eventId = InputEventId(lastEventId), stroke = stroke),
