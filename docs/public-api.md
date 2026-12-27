@@ -207,6 +207,9 @@ Adapter guarantees:
   key. The adapter therefore forgets the held keys, the pending timeout, and
   the pending sequence when the window loses the focus, so that a later
   independent press of the same key is not mistaken for an auto-repeat.
+- A composition without a window, for example a preview or a headless
+  composition, has no focus state at all. The adapter keeps working there and
+  does not track the focus of such a composition.
 - A pending sequence is resolved by the timeout of the host supplied monotonic
   clock, never by wall-clock time.
 - An expired pending sequence is resolved before the next key event is

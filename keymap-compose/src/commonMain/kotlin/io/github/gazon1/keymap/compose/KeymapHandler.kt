@@ -1,5 +1,7 @@
 package io.github.gazon1.keymap.compose
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -19,6 +21,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.debugInspectorInfo
 import io.github.gazon1.keymap.core.ActionId
 import io.github.gazon1.keymap.core.ContextId
@@ -52,7 +55,8 @@ import kotlin.time.TimeSource
  * Pending sequences are cancelled when the modifier leaves the composition,
  * when the host publishes a new context identity or scope path, and when the
  * window loses the focus: a window that loses the focus may never deliver the
- * key release of a held key.
+ * key release of a held key. A composition without a window has no focus
+ * state, and the focus is then not tracked at all.
  *
  * @param runtime runtime that resolves the key events.
  * @param scopePath root-to-leaf path of the currently active scopes.
@@ -78,8 +82,9 @@ public fun Modifier.keymapHandler(
     val currentScopePath by rememberUpdatedState(scopePath)
     // The window focus state is the signal that both supported platforms
     // provide when a key release is lost, for example because the window lost
-    // the focus while a key was held down.
-    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    // the focus while a key was held down. A composition without a window has
+    // no focus state, and the focus is then not tracked at all.
+    val windowFocused = currentWindowFocus()
 
     DisposableEffect(bridge) {
         bridge.bind(
@@ -96,7 +101,7 @@ public fun Modifier.keymapHandler(
     }
 
     DisposableEffect(bridge, windowFocused) {
-        bridge.updateWindowFocus(windowFocused)
+        windowFocused?.let { bridge.updateWindowFocus(it) }
         onDispose { }
     }
 
@@ -117,6 +122,51 @@ public fun Modifier.keymapHandler(
 public fun monotonicNowMillis(): Long = ProcessClock.nowMillis()
 
 private val ProcessClock = MonotonicClock(TimeSource.Monotonic)
+
+/**
+ * Focus state of the window that hosts the composition.
+ *
+ * The window information is not available in every composition. The window
+ * information of Compose 1.11 is a static composition local whose default
+ * value fails with an `IllegalStateException` when nothing provides it, so a
+ * composition without a window, for example a preview or a headless
+ * composition, fails as soon as the window information is read.
+ *
+ * The adapter therefore provides a default of its own. A default is used only
+ * when no other provider of the window information exists, so a composition
+ * with a window keeps the window information of the platform. The default is
+ * recognized by its identity and marks a composition that has no window, for
+ * which the focus state stays unknown: such a composition must not be
+ * treated as a window that lost the focus.
+ *
+ * @return whether the window has the focus, or null when the composition has
+ *   no window at all.
+ */
+@Composable
+internal fun currentWindowFocus(): Boolean? {
+    val windowInfo = remember { WindowInfoHolder() }
+    CompositionLocalProvider(LocalWindowInfo providesDefault NoWindowInfo) {
+        windowInfo.value = LocalWindowInfo.current
+    }
+    return windowInfo.value.takeIf { it !== NoWindowInfo }?.isWindowFocused
+}
+
+/**
+ * Holder of the window information of a composition.
+ */
+private class WindowInfoHolder {
+    var value: WindowInfo? = null
+}
+
+/**
+ * Window information of a composition that has no window.
+ *
+ * The value is only a marker: it tells the adapter that the composition has
+ * no window, so that the focus state stays unknown.
+ */
+private object NoWindowInfo : WindowInfo {
+    override val isWindowFocused: Boolean = false
+}
 
 /**
  * Adapter between the Compose key events and the keymap runtime.

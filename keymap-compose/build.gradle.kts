@@ -38,4 +38,14 @@ kotlin {
 
 android {
     namespace = "io.github.gazon1.keymap.compose"
+
+    testOptions {
+        unitTests {
+            // The Compose runtime traces every composition with
+            // `android.os.Trace`, which the stubbed Android artifact of a
+            // unit test refuses to answer. Without the default values the
+            // stub fails every composition with an `IllegalStateException`.
+            isReturnDefaultValues = true
+        }
+    }
 }
