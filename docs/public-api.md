@@ -494,3 +494,7 @@ The `examples` module contains compile tested scenarios for every required case:
 | Compose attachment | `ComposeAttachmentExample.TaskListScreen` |
 | Live update of a binding | `KeymapExamples.liveUpdate()` |
 | Rejected invalid user configuration | `KeymapExamples.invalidUserConfiguration()` |
+| Minimal pure core keymap with a nested scope | `KeymapExamples.minimalCoreKeymap()` |
+| Invalid continuation with the fallback of the earlier prefix | `KeymapExamples.invalidContinuation()` |
+| Context change that cancels a pending sequence | `KeymapExamples.contextChange()` |
+| Diagnostics of a duplicated binding | `KeymapExamples.duplicateBindingDiagnostics()` |

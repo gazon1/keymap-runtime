@@ -32,3 +32,20 @@ val defaultKeymap: KeymapConfig =
             }
         }
     }
+
+/**
+ * A minimal keymap with one chord and one nested scope.
+ *
+ * The chord belongs to the root scope, so it stays available in every nested
+ * scope, while the nested scope declares its own binding.
+ */
+val minimalKeymap: KeymapConfig =
+    keymap {
+        scope("global") {
+            bind("Ctrl+S", action = "app.save")
+        }
+
+        scope("task-list", parent = "global") {
+            bind("Enter", action = "tasks.edit")
+        }
+    }

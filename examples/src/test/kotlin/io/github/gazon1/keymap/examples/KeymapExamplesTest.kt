@@ -1,6 +1,7 @@
 package io.github.gazon1.keymap.examples
 
 import io.github.gazon1.keymap.core.ActionId
+import io.github.gazon1.keymap.core.CancelReason
 import io.github.gazon1.keymap.core.DefaultKeymapRuntime
 import io.github.gazon1.keymap.core.KeymapResult
 import io.github.gazon1.keymap.core.ScopeId
@@ -53,6 +54,35 @@ class KeymapExamplesTest {
         outcome.rejected shouldBe true
         outcome.diagnostics.isNotEmpty() shouldBe true
         outcome.dispatched shouldContainExactly listOf("tasks.create")
+    }
+
+    @Test
+    fun `should resolve a minimal keymap with a nested scope`() {
+        KeymapSequenceExamples.minimalCoreKeymap() shouldContainExactly
+            listOf("app.save", "tasks.edit")
+    }
+
+    @Test
+    fun `should dispatch the fallback of the prefix and leave the invalid stroke unclaimed`() {
+        val outcome = KeymapSequenceExamples.invalidContinuation()
+
+        outcome.claimed shouldBe false
+        outcome.dispatched shouldContainExactly listOf("help.open", "tasks.create")
+    }
+
+    @Test
+    fun `should cancel a pending sequence when the host context changes`() {
+        val outcome = KeymapSequenceExamples.contextChange()
+
+        outcome.cancellationReason shouldBe CancelReason.CONTEXT_CHANGED
+        outcome.dispatched shouldBe emptyList()
+    }
+
+    @Test
+    fun `should report the diagnostics of a duplicated binding`() {
+        val diagnostics = KeymapSequenceExamples.duplicateBindingDiagnostics()
+
+        diagnostics.any { it.contains("is bound") } shouldBe true
     }
 
     @Test

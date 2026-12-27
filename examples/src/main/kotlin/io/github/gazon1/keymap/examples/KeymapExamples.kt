@@ -335,4 +335,19 @@ public fun main() {
                 "rejected=" + it.rejected + ", dispatched=" + it.dispatched
             },
     )
+    println("minimal core keymap: " + KeymapSequenceExamples.minimalCoreKeymap())
+    val invalidContinuation = KeymapSequenceExamples.invalidContinuation()
+    println(
+        "invalid continuation: claimed=" + invalidContinuation.claimed +
+            ", dispatched=" + invalidContinuation.dispatched,
+    )
+    val contextChange = KeymapSequenceExamples.contextChange()
+    println(
+        "context change: " + contextChange.cancellationReason +
+            ", dispatched=" + contextChange.dispatched,
+    )
+    println(
+        "duplicate binding diagnostics: " +
+            KeymapSequenceExamples.duplicateBindingDiagnostics(),
+    )
 }
