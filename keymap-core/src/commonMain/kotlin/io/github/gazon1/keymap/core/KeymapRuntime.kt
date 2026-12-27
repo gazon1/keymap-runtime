@@ -26,6 +26,13 @@ public interface KeymapRuntime {
     /**
      * Processes one normalized key-down event.
      *
+     * The host calls [advanceTime] with the current monotonic time before it
+     * submits the event, so that an expired pending sequence is resolved
+     * before the new event is processed. When the host does not advance the
+     * clock, the runtime still expires a pending sequence whose deadline has
+     * passed, but it does not submit the current event afterwards: the event
+     * is neither claimed nor replayed.
+     *
      * @param input normalized key press.
      * @param scopePath root-to-leaf path of the currently active scopes.
      * @param context opaque host context identity.

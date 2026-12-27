@@ -198,6 +198,15 @@ Adapter guarantees:
   not advance a sequence and does not cancel a pending timeout.
 - When the modifier leaves the composition, the pending sequence is cancelled
   and the pending timeout job is disposed.
+- A pending sequence never survives a change of the context identity or of the
+  scope path: the adapter cancels the pending sequence and the pending timeout
+  as soon as the host publishes a new context or scope path, without waiting
+  for the next key event, and the outcome of the abandoned sequence is not
+  dispatched.
+- A window that loses the focus may never deliver the key release of a held
+  key. The adapter therefore forgets the held keys, the pending timeout, and
+  the pending sequence when the window loses the focus, so that a later
+  independent press of the same key is not mistaken for an auto-repeat.
 - A pending sequence is resolved by the timeout of the host supplied monotonic
   clock, never by wall-clock time.
 - An expired pending sequence is resolved before the next key event is
@@ -210,7 +219,8 @@ Lifecycle boundaries:
 |---|---|
 | Attach | The modifier starts observing key events of the subtree. |
 | Detach | The pending sequence is cancelled and the timeout job is disposed. |
-| Context change | The host passes a new `ContextId`; the runtime cancels the pending sequence before the next event. |
+| Context change | The host passes a new `ContextId` or a new scope path; the adapter cancels the pending sequence and the pending timeout right away. |
+| Window focus loss | The adapter forgets the held keys and cancels the pending sequence and the pending timeout. |
 | Timeout | The adapter calls `advanceTime`, which resolves or cancels the pending sequence. |
 | Configuration replacement | The host calls `runtime.replaceConfig`; a successful replacement cancels the pending sequence. |
 

@@ -266,6 +266,70 @@ class DefaultKeymapRuntimeTest {
     }
 
     @Test
+    fun `should expire the pending sequence in process when the host did not advance the time`() {
+        val runtime = runtime()
+        runtime.press("Space", nowMillis = 100, eventId = 1)
+
+        val result = runtime.press("Enter", nowMillis = 600, eventId = 2)
+
+        result shouldBe KeymapResult.Cancelled(
+            reason = CancelReason.TIMEOUT_WITHOUT_FALLBACK,
+            fallbackActionId = ActionId.of("help.open"),
+        )
+        result.claimed shouldBe false
+        runtime.pending shouldBe null
+    }
+
+    @Test
+    fun `should expire the pending sequence in process after the deadline`() {
+        val runtime = runtime()
+        runtime.press("Space", nowMillis = 100, eventId = 1)
+
+        val result = runtime.press("Enter", nowMillis = 900, eventId = 2)
+
+        result shouldBe KeymapResult.Cancelled(
+            reason = CancelReason.TIMEOUT_WITHOUT_FALLBACK,
+            fallbackActionId = ActionId.of("help.open"),
+        )
+        result.claimed shouldBe false
+        runtime.pending shouldBe null
+    }
+
+    @Test
+    fun `should cancel the pending sequence without a fallback when the host did not advance the time`() {
+        val withoutFallback = config.copy(
+            scopes = listOf(
+                global.copy(
+                    bindings = global.bindings.filter { it.sequence.toNotation() != "Space" },
+                ),
+            ),
+        )
+        val runtime = DefaultKeymapRuntime(withoutFallback)
+        runtime.press("Space", nowMillis = 100, eventId = 1)
+
+        val result = runtime.press("Enter", nowMillis = 600, eventId = 2)
+
+        result shouldBe KeymapResult.Cancelled(CancelReason.TIMEOUT_WITHOUT_FALLBACK)
+        result.claimed shouldBe false
+        runtime.pending shouldBe null
+    }
+
+    @Test
+    fun `should not process the event that expired the pending sequence`() {
+        val runtime = runtime()
+        runtime.press("Space", nowMillis = 100, eventId = 1)
+
+        runtime.press("Enter", nowMillis = 600, eventId = 2) shouldBe
+            KeymapResult.Cancelled(
+                reason = CancelReason.TIMEOUT_WITHOUT_FALLBACK,
+                fallbackActionId = ActionId.of("help.open"),
+            )
+
+        runtime.press("Enter", nowMillis = 700, eventId = 3) shouldBe
+            KeymapResult.Resolved(ActionId.of("tasks.edit"), parseKeySequence("Enter"))
+    }
+
+    @Test
     fun `should resolve the expired sequence before an event with a changed context`() {
         val runtime = runtime()
         runtime.press("Space", nowMillis = 100, eventId = 1)

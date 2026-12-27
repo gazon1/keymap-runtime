@@ -3,8 +3,10 @@ package io.github.gazon1.keymap.compose
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import io.github.gazon1.keymap.core.ActionId
+import io.github.gazon1.keymap.core.Binding
 import io.github.gazon1.keymap.core.CancelReason
 import io.github.gazon1.keymap.core.ContextId
+import io.github.gazon1.keymap.core.DefaultKeymapRuntime
 import io.github.gazon1.keymap.core.KeyId
 import io.github.gazon1.keymap.core.KeyInput
 import io.github.gazon1.keymap.core.KeySequence
@@ -14,8 +16,10 @@ import io.github.gazon1.keymap.core.KeymapResult
 import io.github.gazon1.keymap.core.KeymapRuntime
 import io.github.gazon1.keymap.core.PendingSequence
 import io.github.gazon1.keymap.core.ScopeId
+import io.github.gazon1.keymap.core.ScopeDefinition
 import io.github.gazon1.keymap.core.ScopePath
 import io.github.gazon1.keymap.core.ValidationResult
+import io.github.gazon1.keymap.core.parseKeySequence
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.CoroutineScope
@@ -433,11 +437,173 @@ class KeymapEventBridgeTest {
         runtime.advancedAt shouldBe 600L
     }
 
+    @Test
+    fun `should cancel the pending sequence when the context changes`() = runTest {
+        val runtime = RecordingRuntime()
+        runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
+        runtime.advanceTimeResult = KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
+        val bridge = KeymapEventBridge(runtime)
+        val dispatched = mutableListOf<ActionId>()
+        var now = 0L
+        bridge.bind(onAction = { dispatched += it }, nowMillis = { now })
+
+        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+        bridge.updateHostContext(ContextId("other"), PATH)
+
+        now = 500L
+        advanceUntilIdle()
+
+        dispatched shouldBe emptyList()
+        runtime.cancelCount shouldBe 1
+        runtime.pending shouldBe null
+    }
+
+    @Test
+    fun `should cancel the pending sequence when the scope path changes`() = runTest {
+        val runtime = RecordingRuntime()
+        runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
+        runtime.advanceTimeResult = KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
+        val bridge = KeymapEventBridge(runtime)
+        val dispatched = mutableListOf<ActionId>()
+        var now = 0L
+        bridge.bind(onAction = { dispatched += it }, nowMillis = { now })
+
+        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+        bridge.updateHostContext(CONTEXT, ScopePath(listOf(ScopeId("global"), ScopeId("child"))))
+
+        now = 500L
+        advanceUntilIdle()
+
+        dispatched shouldBe emptyList()
+        runtime.cancelCount shouldBe 1
+        runtime.pending shouldBe null
+    }
+
+    @Test
+    fun `should not cancel anything when the host state does not change`() = runTest {
+        val runtime = RecordingRuntime()
+        runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
+        val bridge = KeymapEventBridge(runtime)
+        bridge.bind(onAction = {}, nowMillis = { 0L })
+
+        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+        bridge.updateHostContext(CONTEXT, PATH)
+
+        runtime.cancelCount shouldBe 0
+        runtime.pending shouldBe PendingSequence(
+            sequence = SPACE_SEQUENCE,
+            scopePath = PATH,
+            scopeId = ScopeId("global"),
+            deadlineMillis = 500L,
+        )
+    }
+
+    @Test
+    fun `should not dispatch the outcome of a sequence whose host state changed`() = runTest {
+        val runtime = RecordingRuntime()
+        runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
+        runtime.advanceTimeResult = KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
+        val bridge = KeymapEventBridge(runtime)
+        val dispatched = mutableListOf<ActionId>()
+        var now = 0L
+        var hostState = KeymapHostState(CONTEXT, PATH)
+        bridge.bind(
+            onAction = { dispatched += it },
+            nowMillis = { now },
+            currentHostState = { hostState },
+        )
+
+        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+        hostState = KeymapHostState(ContextId("other"), PATH)
+
+        now = 500L
+        advanceUntilIdle()
+
+        dispatched shouldBe emptyList()
+        runtime.cancelCount shouldBe 1
+    }
+
+    @Test
+    fun `should accept a key again after the window lost the focus`() = runTest {
+        val runtime = RecordingRuntime()
+        runtime.processResult = KeymapResult.Resolved(ActionId.of("tasks.create"), SPACE_SEQUENCE)
+        val bridge = KeymapEventBridge(runtime)
+        bridge.bind(onAction = {}, nowMillis = { 0L })
+        bridge.updateWindowFocus(true)
+
+        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+        val repeated = bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+        bridge.updateWindowFocus(false)
+        val afterFocusLoss =
+            bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+
+        repeated shouldBe false
+        afterFocusLoss shouldBe true
+        runtime.processed.size shouldBe 2
+    }
+
+    @Test
+    fun `should not reset the held keys when the window was never focused`() = runTest {
+        val runtime = RecordingRuntime()
+        runtime.processResult = KeymapResult.Resolved(ActionId.of("tasks.create"), SPACE_SEQUENCE)
+        val bridge = KeymapEventBridge(runtime)
+        bridge.bind(onAction = {}, nowMillis = { 0L })
+
+        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+        bridge.updateWindowFocus(false)
+        val repeated =
+            bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+
+        repeated shouldBe false
+        runtime.processed.size shouldBe 1
+        runtime.cancelCount shouldBe 0
+    }
+
+    @Test
+    fun `should not reuse the event identifiers after a detach`() = runTest {
+        val runtime = DefaultKeymapRuntime(CONFIG)
+        val first = KeymapEventBridge(runtime)
+        first.bind(onAction = {}, nowMillis = { 0L })
+        first.handleKey(KeyEventType.KeyDown, Key.A, A_STROKE, PATH, CONTEXT, this)
+        first.detach()
+
+        val second = KeymapEventBridge(runtime)
+        second.bind(onAction = {}, nowMillis = { 0L })
+        val claimed = second.handleKey(KeyEventType.KeyDown, Key.A, A_STROKE, PATH, CONTEXT, this)
+
+        claimed shouldBe true
+    }
+
+    @Test
+    fun `should not collide between two bridges of the same runtime`() = runTest {
+        val runtime = DefaultKeymapRuntime(CONFIG)
+        val first = KeymapEventBridge(runtime)
+        first.bind(onAction = {}, nowMillis = { 0L })
+        val second = KeymapEventBridge(runtime)
+        second.bind(onAction = {}, nowMillis = { 0L })
+
+        val firstClaimed = first.handleKey(KeyEventType.KeyDown, Key.A, A_STROKE, PATH, CONTEXT, this)
+        val secondClaimed = second.handleKey(KeyEventType.KeyDown, Key.A, A_STROKE, PATH, CONTEXT, this)
+
+        firstClaimed shouldBe true
+        secondClaimed shouldBe true
+    }
+
     private companion object {
         val SPACE_SEQUENCE: KeySequence = KeySequence(listOf(KeyStroke(KeyId.named("SPACE"))))
         val SPACE_STROKE: KeyStroke = SPACE_SEQUENCE.strokes.first()
+        val A_STROKE: KeyStroke = parseKeySequence("A").strokes.first()
         val PATH: ScopePath = ScopePath(listOf(ScopeId("global")))
         val CONTEXT: ContextId = ContextId("global")
+        val CONFIG: KeymapConfig = KeymapConfig(
+            listOf(
+                ScopeDefinition(
+                    id = ScopeId("global"),
+                    parentId = null,
+                    bindings = listOf(Binding(parseKeySequence("A"), ActionId.of("tasks.create"))),
+                ),
+            ),
+        )
     }
 }
 

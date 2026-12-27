@@ -18,6 +18,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.debugInspectorInfo
 import io.github.gazon1.keymap.core.ActionId
 import io.github.gazon1.keymap.core.ContextId
@@ -28,6 +29,7 @@ import io.github.gazon1.keymap.core.KeyStroke
 import io.github.gazon1.keymap.core.KeymapResult
 import io.github.gazon1.keymap.core.KeymapRuntime
 import io.github.gazon1.keymap.core.Modifier as KeyModifier
+import io.github.gazon1.keymap.core.ScopeId
 import io.github.gazon1.keymap.core.ScopePath
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -47,7 +49,10 @@ import kotlin.time.TimeSource
  * active scope path and the context identity, and it decides what an action
  * identifier means.
  *
- * Pending sequences are cancelled when the modifier leaves the composition.
+ * Pending sequences are cancelled when the modifier leaves the composition,
+ * when the host publishes a new context identity or scope path, and when the
+ * window loses the focus: a window that loses the focus may never deliver the
+ * key release of a held key.
  *
  * @param runtime runtime that resolves the key events.
  * @param scopePath root-to-leaf path of the currently active scopes.
@@ -69,13 +74,30 @@ public fun Modifier.keymapHandler(
     val scope = rememberCoroutineScope()
     val currentOnAction by rememberUpdatedState(onAction)
     val currentNowMillis by rememberUpdatedState(nowMillis)
+    val currentContext by rememberUpdatedState(context)
+    val currentScopePath by rememberUpdatedState(scopePath)
+    // The window focus state is the signal that both supported platforms
+    // provide when a key release is lost, for example because the window lost
+    // the focus while a key was held down.
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
 
     DisposableEffect(bridge) {
         bridge.bind(
             onAction = { actionId -> currentOnAction(actionId) },
             nowMillis = { currentNowMillis() },
+            currentHostState = { KeymapHostState(currentContext, currentScopePath) },
         )
         onDispose { bridge.detach() }
+    }
+
+    DisposableEffect(bridge, context, scopePath) {
+        bridge.updateHostContext(context, scopePath)
+        onDispose { }
+    }
+
+    DisposableEffect(bridge, windowFocused) {
+        bridge.updateWindowFocus(windowFocused)
+        onDispose { }
     }
 
     onPreviewKeyEvent { event ->
@@ -99,37 +121,93 @@ private val ProcessClock = MonotonicClock(TimeSource.Monotonic)
 /**
  * Adapter between the Compose key events and the keymap runtime.
  *
- * The bridge owns the state of one attachment: the identifier of the last
- * submitted event, the keys that are currently held down, and the job that
+ * The bridge owns the state of one attachment: the keys that are currently
+ * held down, the host state the pending sequence belongs to, and the job that
  * resolves an expired pending sequence.
  *
  * @param runtime runtime that resolves the key events.
  */
 internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
-    private var lastEventId: Long = 0L
     private var timeoutJob: Job? = null
     private var detached: Boolean = false
-    private var context: ContextId? = null
+    private var hostState: KeymapHostState? = null
+    private var hadWindowFocus: Boolean = false
     private val pressedKeys: MutableSet<Key> = mutableSetOf()
     private var onAction: (ActionId) -> Unit = {}
     private var nowMillis: () -> Long = { 0L }
+    private var currentHostState: () -> KeymapHostState = { KeymapHostState.UNATTACHED }
 
     /**
      * Binds the callbacks of the host.
      *
      * The bridge keeps the callbacks instead of a snapshot of them, so a
      * timeout that is already scheduled calls the callback that is current
-     * when it fires.
+     * when it fires. The host state is read the same way, so a timeout that
+     * fires after the host changed its context does not dispatch the outcome
+     * of the abandoned sequence.
      *
      * @param onAction callback of a resolved action.
      * @param nowMillis provider of the current monotonic time in milliseconds.
+     * @param currentHostState provider of the host state of the composition.
      */
     fun bind(
         onAction: (ActionId) -> Unit,
         nowMillis: () -> Long,
+        currentHostState: () -> KeymapHostState = { KeymapHostState.UNATTACHED },
     ) {
         this.onAction = onAction
         this.nowMillis = nowMillis
+        this.currentHostState = currentHostState
+    }
+
+    /**
+     * Updates the host state the pending sequence belongs to.
+     *
+     * A pending sequence never survives a change of the context identity or
+     * of the scope path, even when no key event arrives after the change. The
+     * pending sequence is therefore cancelled as soon as the host state
+     * changes, and its outcome is not dispatched.
+     *
+     * The first update only records the host state: attaching the bridge must
+     * not cancel anything. Updating the bridge with the same host state again
+     * does nothing.
+     *
+     * @param context opaque host context identity.
+     * @param scopePath root-to-leaf path of the currently active scopes.
+     */
+    fun updateHostContext(
+        context: ContextId,
+        scopePath: ScopePath,
+    ) {
+        val state = KeymapHostState(context, scopePath)
+        val previous = hostState
+        hostState = state
+        if (previous == null || previous == state) {
+            return
+        }
+        resetPendingState()
+    }
+
+    /**
+     * Updates the focus state of the window the bridge is attached to.
+     *
+     * A window that loses the focus may never deliver the key release of a
+     * held key. The held keys, the pending timeout, and the pending sequence
+     * are therefore reset when the window loses the focus, so that a later
+     * independent press of the same key is not mistaken for an auto repeat.
+     *
+     * @param focused whether the window currently has the focus.
+     */
+    fun updateWindowFocus(focused: Boolean) {
+        if (focused) {
+            hadWindowFocus = true
+            return
+        }
+        if (!hadWindowFocus) {
+            return
+        }
+        hadWindowFocus = false
+        resetPendingState()
     }
 
     /**
@@ -171,22 +249,18 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
         if (type != KeyEventType.KeyDown) {
             return false
         }
-        if (this.context != null && this.context != context) {
-            pressedKeys.clear()
-        }
-        this.context = context
+        val now = nowMillis()
+        // An expired sequence is resolved before the new event is processed: the
+        // fallback of the expired sequence is dispatched first, and the new
+        // event is processed against an empty sequence state.
+        dispatchTimeout(runtime.advanceTime(now))
+        updateHostContext(context, scopePath)
         if (!pressedKeys.add(key)) {
             // The key is already held down, so the event is an auto repeat. It
             // neither advances a sequence nor cancels a pending timeout.
             return false
         }
         val stroke = stroke ?: return false
-
-        val now = nowMillis()
-        // An expired sequence is resolved before the new event is processed: the
-        // fallback of the expired sequence is dispatched first, and the new
-        // event is processed against an empty sequence state.
-        dispatchTimeout(runtime.advanceTime(now))
         val result = runtime.process(
             input = KeyInput(eventId = nextEventId(), stroke = stroke),
             scopePath = scopePath,
@@ -209,6 +283,19 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
     }
 
     /**
+     * Resets the state that belongs to the abandoned pending sequence.
+     *
+     * The pending timeout is cancelled, the held keys are forgotten, and the
+     * pending sequence of the runtime is cancelled. The outcome of the
+     * abandoned sequence is not dispatched.
+     */
+    private fun resetPendingState() {
+        cancelTimeout()
+        pressedKeys.clear()
+        runtime.cancel()
+    }
+
+    /**
      * Detaches the bridge from the runtime.
      *
      * The pending timeout is cancelled and the pending sequence of the runtime
@@ -219,9 +306,7 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
             return
         }
         detached = true
-        cancelTimeout()
-        pressedKeys.clear()
-        runtime.cancel()
+        resetPendingState()
     }
 
     internal fun dispatch(
@@ -258,9 +343,17 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
     ) {
         cancelTimeout()
         val delayMillis = (deadlineMillis - nowMillis()).coerceAtLeast(0L)
+        val scheduledHostState = currentHostState()
         timeoutJob = scope.launch {
             delay(delayMillis)
             timeoutJob = null
+            if (currentHostState() != scheduledHostState) {
+                // The host changed the context or the scope path while the
+                // sequence was pending. The pending sequence does not survive
+                // the change, so its outcome must not be dispatched.
+                runtime.cancel()
+                return@launch
+            }
             dispatchTimeout(runtime.advanceTime(nowMillis()))
         }
     }
@@ -283,8 +376,24 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
         if (result is KeymapResult.ContextChanged) effectiveResult(result.current) else result
 
     private fun nextEventId(): InputEventId {
-        lastEventId += 1
-        return InputEventId(lastEventId)
+        return KeymapEventIds.next()
+    }
+}
+
+/**
+ * Host state a pending sequence belongs to.
+ *
+ * @property context opaque host context identity.
+ * @property scopePath root-to-leaf path of the currently active scopes.
+ */
+internal data class KeymapHostState(
+    val context: ContextId,
+    val scopePath: ScopePath,
+) {
+    companion object {
+        /** Host state of a bridge that is not attached to a host yet. */
+        val UNATTACHED: KeymapHostState =
+            KeymapHostState(ContextId(""), ScopePath(listOf(ScopeId("unattached"))))
     }
 }
 
