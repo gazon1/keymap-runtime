@@ -25,7 +25,9 @@ import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 
@@ -190,6 +192,60 @@ class KeymapEventBridgeTest {
         advanceUntilIdle()
 
         dispatched shouldContainExactly listOf(ActionId.of("leader.idle"))
+    }
+
+    @Test
+    fun `should keep the timeout when the coroutine wakes up before the deadline`() =
+        runTest {
+            val runtime = RecordingRuntime()
+            runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
+            runtime.advanceTimeResult =
+                KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
+            val bridge = KeymapEventBridge(runtime)
+            val dispatched = mutableListOf<ActionId>()
+            // The host clock runs at half the speed of the coroutine scheduler,
+            // so the coroutine wakes up before the host clock reaches the
+            // deadline.
+            val hostClock = { testScheduler.currentTime / 2 }
+            bridge.bind(onAction = { dispatched += it }, nowMillis = hostClock)
+
+            bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+
+            advanceTimeBy(500)
+            runCurrent()
+
+            dispatched shouldBe emptyList()
+            runtime.pending shouldBe PendingSequence(
+                sequence = SPACE_SEQUENCE,
+                scopePath = PATH,
+                scopeId = ScopeId("global"),
+                deadlineMillis = 500L,
+            )
+
+            advanceUntilIdle()
+
+            dispatched shouldContainExactly listOf(ActionId.of("leader.idle"))
+            runtime.advancedAt shouldBe 500L
+        }
+
+    @Test
+    fun `should not reschedule the timeout of a cancelled pending sequence`() = runTest {
+        val runtime = RecordingRuntime()
+        runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
+        runtime.advanceTimeResult =
+            KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
+        val bridge = KeymapEventBridge(runtime)
+        val dispatched = mutableListOf<ActionId>()
+        val hostClock = { testScheduler.currentTime / 2 }
+        bridge.bind(onAction = { dispatched += it }, nowMillis = hostClock)
+
+        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+        runtime.cancel()
+
+        advanceUntilIdle()
+
+        dispatched shouldBe emptyList()
+        runtime.pending shouldBe null
     }
 
     @Test

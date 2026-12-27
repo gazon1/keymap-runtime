@@ -24,6 +24,7 @@ import io.github.gazon1.keymap.core.ActionId
 import io.github.gazon1.keymap.core.ContextId
 import io.github.gazon1.keymap.core.KeyId
 import io.github.gazon1.keymap.core.KeyInput
+import io.github.gazon1.keymap.core.KeySequence
 import io.github.gazon1.keymap.core.KeyStroke
 import io.github.gazon1.keymap.core.KeymapResult
 import io.github.gazon1.keymap.core.KeymapRuntime
@@ -318,7 +319,7 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
         }
 
         is KeymapResult.Pending -> {
-            scheduleTimeout(result.deadlineMillis, scope)
+            scheduleTimeout(result.sequence, result.deadlineMillis, scope)
             true
         }
 
@@ -337,14 +338,19 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
     }
 
     private fun scheduleTimeout(
+        sequence: KeySequence,
         deadlineMillis: Long,
         scope: CoroutineScope,
     ) {
         cancelTimeout()
         val delayMillis = (deadlineMillis - nowMillis()).coerceAtLeast(0L)
+        val scheduledNow = nowMillis()
         val scheduledHostState = currentHostState()
         timeoutJob = scope.launch {
             delay(delayMillis)
+            // The job is finished, so the reference is cleared before the
+            // timeout is scheduled again: the new job must not cancel the
+            // coroutine that schedules it.
             timeoutJob = null
             if (currentHostState() != scheduledHostState) {
                 // The host changed the context or the scope path while the
@@ -353,7 +359,21 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
                 runtime.cancel()
                 return@launch
             }
-            dispatchTimeout(runtime.advanceTime(nowMillis()))
+            val now = nowMillis()
+            if (now < deadlineMillis &&
+                now > scheduledNow &&
+                runtime.isPending(sequence, deadlineMillis)
+            ) {
+                // The coroutine woke up before the host clock reached the
+                // deadline. The timeout is checked again after the remaining
+                // time, so that an early wake up cannot lose the timeout. The
+                // check is only repeated while the host clock advances: a
+                // clock that stands still never reaches the deadline, so it
+                // must not keep the timeout alive forever.
+                scheduleTimeout(sequence, deadlineMillis, scope)
+                return@launch
+            }
+            dispatchTimeout(runtime.advanceTime(now))
         }
     }
 
@@ -371,6 +391,21 @@ private fun keepsPending(result: KeymapResult): Boolean = when (effectiveResult(
     is KeymapResult.Pending -> true
     is KeymapResult.InvalidInput -> true
     else -> false
+}
+
+/**
+ * Checks whether the runtime still waits for the given sequence.
+ *
+ * @param sequence sequence the timeout was scheduled for.
+ * @param deadlineMillis deadline of the sequence.
+ * @return whether the sequence is still pending.
+ */
+private fun KeymapRuntime.isPending(
+    sequence: KeySequence,
+    deadlineMillis: Long,
+): Boolean {
+    val pending = pending ?: return false
+    return pending.sequence == sequence && pending.deadlineMillis == deadlineMillis
 }
 
 private fun effectiveResult(result: KeymapResult): KeymapResult =
