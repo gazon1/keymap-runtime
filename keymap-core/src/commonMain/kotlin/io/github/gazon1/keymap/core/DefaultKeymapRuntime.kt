@@ -58,6 +58,11 @@ public class DefaultKeymapRuntime(config: KeymapConfig) : KeymapRuntime {
 
         val pending = pendingState
         if (pending != null && nowMillis >= pending.deadlineMillis) {
+            // The contract requires the host to advance the time before it
+            // submits an event that is at or after the deadline. The runtime
+            // still protects itself against a host that does not: the expired
+            // sequence is cancelled and its fallback is reported, so the
+            // fallback is not lost.
             pendingState = null
             return KeymapResult.Cancelled(
                 reason = CancelReason.TIMEOUT_WITHOUT_FALLBACK,
@@ -118,7 +123,7 @@ public class DefaultKeymapRuntime(config: KeymapConfig) : KeymapRuntime {
         nowMillis: Long,
     ): KeymapResult {
         val matchedSoFar = pending?.sequence?.strokes.orEmpty()
-        val match = findMatch(scopePath, matchedSoFar, stroke)
+        val match = findMatch(scopePath, matchedSoFar, stroke, pending?.scopeId)
         if (match == null) {
             if (pending == null) {
                 return KeymapResult.Unmatched
@@ -165,8 +170,9 @@ public class DefaultKeymapRuntime(config: KeymapConfig) : KeymapRuntime {
         scopePath: ScopePath,
         matchedSoFar: List<KeyStroke>,
         stroke: KeyStroke,
+        ownerScopeId: ScopeId?,
     ): Match? =
-        KeymapResolver.resolve(config, scopePath, matchedSoFar, stroke)?.let { match ->
+        KeymapResolver.resolve(config, scopePath, matchedSoFar, stroke, ownerScopeId)?.let { match ->
             Match(match.scopeId, match.actionId, match.hasLongerCandidates)
         }
 

@@ -26,6 +26,12 @@ public interface KeymapRuntime {
     /**
      * Processes one normalized key-down event.
      *
+     * The host advances the monotonic clock with [advanceTime] before it submits
+     * an event whose timestamp is at or beyond the deadline of a pending
+     * sequence. The runtime resolves the expired sequence itself when the host
+     * did not, and reports the outcome together with the result of the current
+     * event.
+     *
      * @param input normalized key press.
      * @param scopePath root-to-leaf path of the currently active scopes.
      * @param context opaque host context identity.
@@ -42,15 +48,26 @@ public interface KeymapRuntime {
     /**
      * Advances the runtime clock and resolves an expired pending sequence.
      *
+     * The host calls this method with its own monotonic clock, either from a
+     * timer or before it submits an event at or beyond the deadline. The
+     * runtime never reads a clock itself.
+     *
      * @param nowMillis current monotonic time in milliseconds.
-     * @return resolution of the expired sequence, or [KeymapResult.Unmatched].
+     * @return resolution of the expired sequence, or [KeymapResult.Unmatched]
+     *   when nothing expired.
      */
     public fun advanceTime(nowMillis: Long): KeymapResult
 
     /**
      * Cancels pending input at the request of the host.
      *
-     * @return [KeymapResult.Cancelled] when pending input was cancelled.
+     * The host calls this method when the pending sequence became irrelevant,
+     * for example when the focused element disappeared. The cancelled event
+     * stays available to the regular input handling: the cancellation never
+     * claims an event.
+     *
+     * @return [KeymapResult.Cancelled] when pending input was cancelled, or
+     *   [KeymapResult.Unmatched] when nothing was pending.
      */
     public fun cancel(): KeymapResult
 

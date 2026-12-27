@@ -145,7 +145,76 @@ public data class KeymapDraft(
 No user binding change requires editing source code, regenerating Kotlin, or
 recompiling the application.
 
-## 2. Compose integration API
+## 2. Sequence runtime
+
+The runtime processes one normalized key-down event at a time and keeps the
+state of a pending sequence between the events.
+
+```kotlin
+package io.github.gazon1.keymap.core
+
+public interface KeymapRuntime {
+    public fun process(
+        input: KeyInput,
+        scopePath: ScopePath,
+        context: ContextId,
+        nowMillis: Long,
+    ): KeymapResult
+
+    public fun advanceTime(nowMillis: Long): KeymapResult
+    public fun cancel(): KeymapResult
+    public fun replaceConfig(config: KeymapConfig): ValidationResult
+
+    public val configVersion: Long
+    public val activeConfig: KeymapConfig
+    public val pending: PendingSequence?
+    public fun continuationCandidates(): List<KeySequence>
+}
+```
+
+### 2.1 Results
+
+| Result | Meaning | Claims the event |
+|---|---|---|
+| `Unmatched` | No binding of the active path matched. | no |
+| `Pending` | A prefix was matched and the runtime waits for a continuation. | yes |
+| `Resolved` | A binding was resolved and the host dispatches the action. | yes |
+| `Cancelled` | The pending sequence was cancelled. `fallbackActionId` carries the action of the shorter complete binding, if there is one. | no |
+| `InvalidInput` | The event was rejected, for example because its identifier was already used. | no |
+| `ContextChanged` | The context changed: `cancellation` describes the old pending sequence and `current` is the result of the current event. | delegates to `current` |
+
+The `claimed` flag always describes the current input event. A fallback action
+belongs to an earlier event: the host dispatches it separately and leaves the
+current event to the regular input handling. The runtime never replays an
+event.
+
+### 2.2 Host responsibilities
+
+- The host owns the monotonic clock. The runtime never reads a clock itself.
+- The host calls `advanceTime(nowMillis)` before it submits an event whose
+  timestamp is at or beyond the deadline of a pending sequence. The runtime
+  protects itself against a host that does not: it cancels the expired
+  sequence and reports its fallback, and the current event is not processed.
+- The host dispatches the fallback action of a cancellation or of a timeout.
+  The runtime resolves the action identifier and never executes it.
+- The host calls `cancel()` when a pending sequence became irrelevant.
+- The runtime is single-thread confined: the host serializes `process`,
+  `advanceTime`, `cancel`, and `replaceConfig`.
+
+### 2.3 Prefix, timeout, and cancellation
+
+- A binding that is complete and the prefix of a longer binding waits for the
+  longer sequence. The timeout resolves the shorter binding.
+- A continuation stays in the scope that started the sequence: a deeper scope
+  keeps the whole sequence, and an ancestor scope never continues it.
+- An invalid continuation cancels the pending sequence. The current stroke is
+  not claimed and never replayed.
+- A change of the context identity or of the active scope path cancels the
+  pending sequence before the current event is evaluated.
+- A published configuration cancels the pending sequence.
+- Every successful continuation that stays pending establishes a new deadline.
+
+## 3. Compose integration API
 
 ```kotlin
 package io.github.gazon1.keymap.compose
@@ -214,7 +283,7 @@ Lifecycle boundaries:
 | Timeout | The adapter calls `advanceTime`, which resolves or cancels the pending sequence. |
 | Configuration replacement | The host calls `runtime.replaceConfig`; a successful replacement cancels the pending sequence. |
 
-## 3. Live reconfiguration workflow
+## 4. Live reconfiguration workflow
 
 The host owns persistence; the runtime only accepts complete candidate
 configurations.
@@ -249,9 +318,9 @@ if (!validation.isValid) {
 - `runtime.configVersion` increases with every published configuration, which
   lets a host detect that the active configuration changed.
 
-## 4. Resolution and introspection
+## 5. Resolution and introspection
 
-### 4.1 Stateless resolution
+### 5.1 Stateless resolution
 
 The runtime resolves strokes against the deepest scope of the active path that
 declares a candidate. The same rule is available without any runtime state, so
@@ -301,7 +370,7 @@ public data class KeymapMatch(
   owns a pending sequence. It is the fallback of a timeout and of an invalid
   continuation.
 
-### 4.2 Introspection for host owned user interfaces
+### 5.2 Introspection for host owned user interfaces
 
 The runtime exposes stable information for a shortcut settings screen or a
 Which-key style overlay. The library does not implement those interfaces.
@@ -351,7 +420,7 @@ public interface KeymapRuntime {
   like during resolution.
 - `pending` exposes the matched prefix, its scope, and its deadline.
 
-## 5. Deviations from the API contract
+## 6. Deviations from the API contract
 
 The implementation follows [Core API and Keyboard Semantics](api-contract.md).
 The following points deserve an explicit note.
@@ -378,8 +447,13 @@ The following points deserve an explicit note.
    `KeymapConfig`, `ScopeDefinition`, `Binding`, `KeymapRuntime`,
    `DefaultKeymapRuntime`, `KeymapValidator`, and `KeymapIntrospection`; the
    semantics of each of them are the ones fixed by the contract.
+5. **A continuation stays in the scope that started the sequence.** The
+   contract describes the precedence per stroke. The implementation keeps the
+   whole sequence in the scope that matched its first stroke, so a deeper scope
+   is never continued by an ancestor scope and the fallback of a pending
+   sequence is always the complete binding of that scope.
 
-## 6. Examples
+## 7. Examples
 
 The `examples` module contains compile tested scenarios for every required case:
 
