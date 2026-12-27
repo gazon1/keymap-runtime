@@ -316,25 +316,7 @@ if (!validation.isValid) {
   configuration stays usable. Diagnostics are available to the host for a
   settings screen.
 - `runtime.configVersion` increases with every published configuration, which
-  lets a host detect that the active configuration changed. A rejected
-  candidate does not increase it.
-- A published configuration cancels a pending sequence: a prefix that started
-  under the previous snapshot cannot complete under the new one. A rejected
-  candidate keeps the pending sequence untouched.
-- The diagnostics of a rejected candidate are stable and ordered: scope path,
-  then sequence, then diagnostic kind. They name the conflicting scope paths
-  and the conflicting action identifiers, so a settings screen can show what
-  has to be fixed.
-
-### 4.1 Concurrency contract
-
-The runtime is single-thread confined in v1. The host serializes `process`,
-`advanceTime`, `cancel`, and `replaceConfig`, for example with a dispatcher that
-owns the runtime. The library adds no locks, no atomic references, and no
-coroutine synchronization: a synchronous event always observes exactly one
-configuration, because a replacement cannot interleave with it on the confined
-thread. Cross-thread access needs a separate decision and is out of scope for
-v1.
+  lets a host detect that the active configuration changed.
 
 ## 5. Resolution and introspection
 

@@ -28,20 +28,14 @@ public object KeymapValidator {
         config: KeymapConfig,
         diagnostics: MutableList<KeymapDiagnostic>,
     ) {
-        val duplicates = config.scopes.groupBy { it.id }.filterValues { it.size > 1 }
-        duplicates.keys.sortedBy { it.value }.forEach { scopeId ->
-            val parents = duplicates.getValue(scopeId)
-                .map { it.parentId?.value ?: ROOT_SCOPE_LABEL }
-                .distinct()
-                .sorted()
+        val duplicates = config.scopes.groupBy { it.id }.filterValues { it.size > 1 }.keys
+        duplicates.sortedBy { it.value }.forEach { scopeId ->
             diagnostics += KeymapDiagnostic(
                 severity = DiagnosticSeverity.ERROR,
                 kind = ConflictKind.INVALID_SCOPE_TREE,
                 scopeId = scopeId,
                 sequence = null,
-                message = "Scope id '${scopeId.value}' is declared " +
-                    "${duplicates.getValue(scopeId).size} times with the parents " +
-                    parents.joinToString(),
+                message = "Scope id '${scopeId.value}' is declared more than once",
             )
         }
 
@@ -78,8 +72,7 @@ public object KeymapValidator {
                 scopeId = null,
                 sequence = null,
                 message = "A configuration must declare exactly one root scope, " +
-                    "found ${roots.size}: " +
-                    roots.map { it.id.value }.sorted().joinToString(),
+                    "found ${roots.size}",
             )
         }
 
@@ -150,8 +143,6 @@ public object KeymapValidator {
             }
         }
     }
-
-    private const val ROOT_SCOPE_LABEL = "root"
 
     private val DIAGNOSTIC_ORDER: Comparator<KeymapDiagnostic> =
         compareBy(
