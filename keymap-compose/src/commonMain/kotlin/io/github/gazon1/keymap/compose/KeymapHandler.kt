@@ -159,6 +159,11 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
         context: ContextId,
         scope: CoroutineScope,
     ): Boolean {
+        if (detached) {
+            // The bridge is detached, so it neither submits events nor
+            // schedules a timeout for a host that is already gone.
+            return false
+        }
         if (type == KeyEventType.KeyUp) {
             pressedKeys.remove(key)
             return false

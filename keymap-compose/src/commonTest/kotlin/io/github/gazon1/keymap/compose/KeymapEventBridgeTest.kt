@@ -334,6 +334,105 @@ class KeymapEventBridgeTest {
         runtime.cancelCount shouldBe 1
     }
 
+    @Test
+    fun `should ignore the events that arrive after the detach`() = runTest {
+        val runtime = RecordingRuntime()
+        runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
+        val bridge = KeymapEventBridge(runtime)
+        val dispatched = mutableListOf<ActionId>()
+        bridge.bind(onAction = { dispatched += it }, nowMillis = { 0L })
+
+        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+        bridge.detach()
+        val claimed = bridge.handleKey(KeyEventType.KeyDown, Key.B, SPACE_STROKE, PATH, CONTEXT, this)
+        advanceUntilIdle()
+
+        claimed shouldBe false
+        dispatched shouldBe emptyList()
+        runtime.processed.size shouldBe 1
+    }
+
+    @Test
+    fun `should forget the pressed keys when the context changes`() = runTest {
+        val runtime = RecordingRuntime()
+        runtime.processResult = KeymapResult.Resolved(ActionId.of("tasks.create"), SPACE_SEQUENCE)
+        val bridge = KeymapEventBridge(runtime)
+        bridge.bind(onAction = {}, nowMillis = { 0L })
+
+        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+        val claimed = bridge.handleKey(
+            type = KeyEventType.KeyDown,
+            key = Key.A,
+            stroke = SPACE_STROKE,
+            scopePath = PATH,
+            context = ContextId("other"),
+            scope = this,
+        )
+
+        claimed shouldBe true
+        runtime.processed.size shouldBe 2
+    }
+
+    @Test
+    fun `should keep the pending sequence when the event arrives before the deadline`() = runTest {
+        val runtime = RecordingRuntime()
+        runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
+        val bridge = KeymapEventBridge(runtime)
+        val dispatched = mutableListOf<ActionId>()
+        var now = 0L
+        bridge.bind(onAction = { dispatched += it }, nowMillis = { now })
+
+        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+
+        now = 200L
+        val claimed = bridge.handleKey(
+            type = KeyEventType.KeyDown,
+            key = Key.B,
+            stroke = SPACE_STROKE,
+            scopePath = PATH,
+            context = CONTEXT,
+            scope = this,
+        )
+
+        claimed shouldBe true
+        dispatched shouldBe emptyList()
+        runtime.advancedAt shouldBe 200L
+        runtime.pending shouldBe PendingSequence(
+            sequence = SPACE_SEQUENCE,
+            scopePath = PATH,
+            scopeId = ScopeId("global"),
+            deadlineMillis = 500L,
+        )
+    }
+
+    @Test
+    fun `should resolve the expired sequence when the event arrives after the deadline`() = runTest {
+        val runtime = RecordingRuntime()
+        runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
+        runtime.advanceTimeResult = KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
+        val bridge = KeymapEventBridge(runtime)
+        val dispatched = mutableListOf<ActionId>()
+        var now = 0L
+        bridge.bind(onAction = { dispatched += it }, nowMillis = { now })
+
+        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+
+        now = 600L
+        runtime.processResult = KeymapResult.Resolved(ActionId.of("tasks.create"), SPACE_SEQUENCE)
+        val claimed = bridge.handleKey(
+            type = KeyEventType.KeyDown,
+            key = Key.B,
+            stroke = SPACE_STROKE,
+            scopePath = PATH,
+            context = CONTEXT,
+            scope = this,
+        )
+
+        claimed shouldBe true
+        dispatched shouldContainExactly listOf(ActionId.of("leader.idle"), ActionId.of("tasks.create"))
+        runtime.advancedAt shouldBe 600L
+    }
+
     private companion object {
         val SPACE_SEQUENCE: KeySequence = KeySequence(listOf(KeyStroke(KeyId.named("SPACE"))))
         val SPACE_STROKE: KeyStroke = SPACE_SEQUENCE.strokes.first()
