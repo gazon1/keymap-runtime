@@ -259,12 +259,20 @@ Host responsibilities:
 Adapter guarantees:
 
 - The modifier observes key events in the preview phase only, so one physical
-  key press reaches the runtime at most once.
+  key press reaches the runtime at most once, also when the subtree observes
+  the event in the bubble phase.
 - Only claimed events are consumed; every other event stays available to the
   regular input handling of the subtree.
-- Key-up events are not submitted to the runtime, and an auto-repeat is
-  detected by the keys that are currently held down: a repeated key-down does
-  not advance a sequence and does not cancel a pending timeout.
+- Key-up events are never submitted to the runtime. They only mark a key as
+  released, so that the next key-down of the same key is an initial press and
+  not an auto-repeat.
+- An auto-repeat is submitted as a repeat. The runtime ignores it, so it never
+  advances a sequence and never claims the event.
+- Text input and IME composition never produce a shortcut stroke: the adapter
+  only observes key events and never synthesizes a stroke from committed text.
+- The platform modifiers are normalized at the boundary of the adapter: the
+  platform command modifier maps to `META`, and the order of the modifiers is
+  irrelevant.
 - When the modifier leaves the composition, the pending sequence is cancelled
   and the pending timeout job is disposed.
 - A pending sequence is resolved by the timeout of the host supplied monotonic
@@ -272,6 +280,7 @@ Adapter guarantees:
 - An expired pending sequence is resolved before the next key event is
   processed: the adapter advances the runtime clock, dispatches the outcome of
   the expired sequence, and only then submits the new event.
+- The modifier never requests, moves, or restores focus.
 
 Lifecycle boundaries:
 
@@ -279,7 +288,7 @@ Lifecycle boundaries:
 |---|---|
 | Attach | The modifier starts observing key events of the subtree. |
 | Detach | The pending sequence is cancelled and the timeout job is disposed. |
-| Context change | The host passes a new `ContextId`; the runtime cancels the pending sequence before the next event. |
+| Context change | The host passes a new `ContextId`; the runtime cancels the pending sequence before the next event, and the adapter forgets the keys that are still held. |
 | Timeout | The adapter calls `advanceTime`, which resolves or cancels the pending sequence. |
 | Configuration replacement | The host calls `runtime.replaceConfig`; a successful replacement cancels the pending sequence. |
 

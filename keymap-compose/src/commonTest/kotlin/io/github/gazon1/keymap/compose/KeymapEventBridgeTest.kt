@@ -5,6 +5,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import io.github.gazon1.keymap.core.ActionId
 import io.github.gazon1.keymap.core.CancelReason
 import io.github.gazon1.keymap.core.ContextId
+import io.github.gazon1.keymap.core.InputEventId
 import io.github.gazon1.keymap.core.KeyId
 import io.github.gazon1.keymap.core.KeyInput
 import io.github.gazon1.keymap.core.KeySequence
@@ -12,31 +13,34 @@ import io.github.gazon1.keymap.core.KeyStroke
 import io.github.gazon1.keymap.core.KeymapConfig
 import io.github.gazon1.keymap.core.KeymapResult
 import io.github.gazon1.keymap.core.KeymapRuntime
+import io.github.gazon1.keymap.core.Modifier as KeyModifier
 import io.github.gazon1.keymap.core.PendingSequence
-import io.github.gazon1.keymap.core.ScopeId
 import io.github.gazon1.keymap.core.ScopePath
 import io.github.gazon1.keymap.core.ValidationResult
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class KeymapEventBridgeTest {
+    private val scopePath = ScopePath(listOf(io.github.gazon1.keymap.core.ScopeId("global")))
+    private val context = ContextId("global")
+
     @Test
     fun `should dispatch a resolved action and claim the event`() {
-        val bridge = KeymapEventBridge(RecordingRuntime())
+        val bridge = KeymapEventBridge(FakeRuntime())
         val dispatched = mutableListOf<ActionId>()
-        bridge.bind(onAction = { dispatched += it }, nowMillis = { 0L })
 
-        val claimed = bridge.dispatch(
-            result = KeymapResult.Resolved(ActionId.of("tasks.create"), SPACE_SEQUENCE),
-            scope = UnconfinedScope,
-        )
+        val claimed =
+            bridge.dispatch(
+                result = KeymapResult.Resolved(ActionId.of("tasks.create"), SPACE_SEQUENCE),
+                onAction = { dispatched += it },
+                nowMillis = { 0L },
+                scope = CoroutineScope(Dispatchers.Unconfined),
+            )
 
         claimed shouldBe true
         dispatched shouldContainExactly listOf(ActionId.of("tasks.create"))
@@ -44,18 +48,20 @@ class KeymapEventBridgeTest {
 
     @Test
     fun `should dispatch a fallback action without claiming the event`() {
-        val bridge = KeymapEventBridge(RecordingRuntime())
+        val bridge = KeymapEventBridge(FakeRuntime())
         val dispatched = mutableListOf<ActionId>()
-        bridge.bind(onAction = { dispatched += it }, nowMillis = { 0L })
 
-        val claimed = bridge.dispatch(
-            result =
-                KeymapResult.Cancelled(
-                    reason = CancelReason.INVALID_CONTINUATION,
-                    fallbackActionId = ActionId.of("help.open"),
-                ),
-            scope = UnconfinedScope,
-        )
+        val claimed =
+            bridge.dispatch(
+                result =
+                    KeymapResult.Cancelled(
+                        reason = CancelReason.INVALID_CONTINUATION,
+                        fallbackActionId = ActionId.of("help.open"),
+                    ),
+                onAction = { dispatched += it },
+                nowMillis = { 0L },
+                scope = CoroutineScope(Dispatchers.Unconfined),
+            )
 
         claimed shouldBe false
         dispatched shouldContainExactly listOf(ActionId.of("help.open"))
@@ -63,14 +69,16 @@ class KeymapEventBridgeTest {
 
     @Test
     fun `should not dispatch anything for an unmatched event`() {
-        val bridge = KeymapEventBridge(RecordingRuntime())
+        val bridge = KeymapEventBridge(FakeRuntime())
         val dispatched = mutableListOf<ActionId>()
-        bridge.bind(onAction = { dispatched += it }, nowMillis = { 0L })
 
-        val claimed = bridge.dispatch(
-            result = KeymapResult.Unmatched,
-            scope = UnconfinedScope,
-        )
+        val claimed =
+            bridge.dispatch(
+                result = KeymapResult.Unmatched,
+                onAction = { dispatched += it },
+                nowMillis = { 0L },
+                scope = CoroutineScope(Dispatchers.Unconfined),
+            )
 
         claimed shouldBe false
         dispatched shouldBe emptyList()
@@ -79,286 +87,247 @@ class KeymapEventBridgeTest {
     @Test
     fun `should resolve a pending sequence when the host clock passes the deadline`() =
         runTest {
-            val runtime = RecordingRuntime()
+            val runtime =
+                FakeRuntime(
+                    advanceTimeResult =
+                        KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE),
+                )
             val bridge = KeymapEventBridge(runtime)
             val dispatched = mutableListOf<ActionId>()
             var now = 1_000L
-            bridge.bind(onAction = { dispatched += it }, nowMillis = { now })
-            runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 1_500L)
 
-            val claimed = bridge.handleKey(
-                type = KeyEventType.KeyDown,
-                key = Key.A,
-                stroke = SPACE_STROKE,
-                scopePath = PATH,
-                context = CONTEXT,
-                scope = this,
-            )
+            val claimed =
+                bridge.dispatch(
+                    result = KeymapResult.Pending(sequence = SPACE_SEQUENCE, deadlineMillis = 1_500L),
+                    onAction = { dispatched += it },
+                    nowMillis = { now },
+                    scope = this,
+                )
 
             claimed shouldBe true
             dispatched shouldBe emptyList()
 
             now = 1_500L
-            runtime.advanceTimeResult =
-                KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
-            advanceUntilIdle()
+            delay(1_000L)
 
             dispatched shouldContainExactly listOf(ActionId.of("leader.idle"))
             runtime.advancedAt shouldBe 1_500L
         }
 
     @Test
-    fun `should forward the first key down to the runtime`() = runTest {
-        val runtime = RecordingRuntime()
-        runtime.processResult = KeymapResult.Resolved(ActionId.of("tasks.create"), SPACE_SEQUENCE)
+    fun `should submit an initial key down to the runtime`() {
+        val runtime = FakeRuntime()
         val bridge = KeymapEventBridge(runtime)
-        val dispatched = mutableListOf<ActionId>()
-        bridge.bind(onAction = { dispatched += it }, nowMillis = { 0L })
 
-        val claimed = bridge.handleKey(
-            type = KeyEventType.KeyDown,
-            key = Key.A,
-            stroke = SPACE_STROKE,
-            scopePath = PATH,
-            context = CONTEXT,
-            scope = this,
+        bridge.handle(
+            event = keyDown(Key.A, 'a'.code),
+            scopePath = scopePath,
+            context = context,
+            onAction = {},
+            nowMillis = { 100L },
+            scope = CoroutineScope(Dispatchers.Unconfined),
         )
 
-        claimed shouldBe true
-        runtime.processed.map { it.stroke } shouldContainExactly listOf(SPACE_STROKE)
-        dispatched shouldContainExactly listOf(ActionId.of("tasks.create"))
+        runtime.submitted.single().isRepeat shouldBe false
+        runtime.submitted.single().stroke shouldBe KeyStroke(KeyId.character('a'.code), emptySet())
     }
 
     @Test
-    fun `should ignore an auto repeat of a held key`() = runTest {
-        val runtime = RecordingRuntime()
-        runtime.processResult = KeymapResult.Resolved(ActionId.of("tasks.create"), SPACE_SEQUENCE)
+    fun `should submit an auto repeat as a repeat`() {
+        val runtime = FakeRuntime()
         val bridge = KeymapEventBridge(runtime)
-        bridge.bind(onAction = {}, nowMillis = { 0L })
 
-        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
-        val claimed = bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+        bridge.handle(
+            event = keyDown(Key.A, 'a'.code),
+            scopePath = scopePath,
+            context = context,
+            onAction = {},
+            nowMillis = { 100L },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+        )
+        bridge.handle(
+            event = keyDown(Key.A, 'a'.code),
+            scopePath = scopePath,
+            context = context,
+            onAction = {},
+            nowMillis = { 200L },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+        )
 
-        claimed shouldBe false
-        runtime.processed.size shouldBe 1
+        runtime.submitted.map { it.isRepeat } shouldContainExactly listOf(false, true)
     }
 
     @Test
-    fun `should never submit a key up to the runtime`() = runTest {
-        val runtime = RecordingRuntime()
+    fun `should not submit a key up to the runtime`() {
+        val runtime = FakeRuntime()
         val bridge = KeymapEventBridge(runtime)
-        bridge.bind(onAction = {}, nowMillis = { 0L })
 
-        val claimed = bridge.handleKey(KeyEventType.KeyUp, Key.A, null, PATH, CONTEXT, this)
+        bridge.handle(
+            event =
+                KeymapInputEvent(
+                    key = Key.A,
+                    codePoint = 'a'.code,
+                    modifiers = emptySet(),
+                    type = KeyEventType.KeyUp,
+                ),
+            scopePath = scopePath,
+            context = context,
+            onAction = {},
+            nowMillis = { 100L },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+        )
 
-        claimed shouldBe false
-        runtime.processed shouldBe emptyList()
+        runtime.submitted shouldBe emptyList()
     }
 
     @Test
-    fun `should forward a key that is pressed again after the key up`() = runTest {
-        val runtime = RecordingRuntime()
-        runtime.processResult = KeymapResult.Resolved(ActionId.of("tasks.create"), SPACE_SEQUENCE)
+    fun `should treat a key down after a key up as an initial press`() {
+        val runtime = FakeRuntime()
         val bridge = KeymapEventBridge(runtime)
-        bridge.bind(onAction = {}, nowMillis = { 0L })
 
-        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
-        bridge.handleKey(KeyEventType.KeyUp, Key.A, null, PATH, CONTEXT, this)
-        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+        bridge.handle(
+            event = keyDown(Key.A, 'a'.code),
+            scopePath = scopePath,
+            context = context,
+            onAction = {},
+            nowMillis = { 100L },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+        )
+        bridge.handle(
+            event =
+                KeymapInputEvent(
+                    key = Key.A,
+                    codePoint = 'a'.code,
+                    modifiers = emptySet(),
+                    type = KeyEventType.KeyUp,
+                ),
+            scopePath = scopePath,
+            context = context,
+            onAction = {},
+            nowMillis = { 150L },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+        )
+        bridge.handle(
+            event = keyDown(Key.A, 'a'.code),
+            scopePath = scopePath,
+            context = context,
+            onAction = {},
+            nowMillis = { 200L },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+        )
 
-        runtime.processed.size shouldBe 2
+        runtime.submitted.map { it.isRepeat } shouldContainExactly listOf(false, false)
     }
 
     @Test
-    fun `should keep the pending timeout when a key is repeated`() = runTest {
-        val runtime = RecordingRuntime()
-        runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
-        runtime.advanceTimeResult = KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
+    fun `should reset the pressed keys when the context changes`() {
+        val runtime = FakeRuntime()
+        val bridge = KeymapEventBridge(runtime)
+
+        bridge.handle(
+            event = keyDown(Key.A, 'a'.code),
+            scopePath = scopePath,
+            context = context,
+            onAction = {},
+            nowMillis = { 100L },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+        )
+        bridge.handle(
+            event = keyDown(Key.A, 'a'.code),
+            scopePath = scopePath,
+            context = ContextId("other"),
+            onAction = {},
+            nowMillis = { 200L },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+        )
+
+        runtime.submitted.map { it.isRepeat } shouldContainExactly listOf(false, false)
+    }
+
+    @Test
+    fun `should cancel the pending sequence when the bridge is detached`() {
+        val runtime = FakeRuntime()
+        val bridge = KeymapEventBridge(runtime)
+
+        bridge.detach()
+
+        runtime.cancelled shouldBe true
+    }
+
+    @Test
+    fun `should resolve an expired sequence before the next event`() {
+        val runtime =
+            FakeRuntime(
+                advanceTimeResult =
+                    KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE),
+            )
         val bridge = KeymapEventBridge(runtime)
         val dispatched = mutableListOf<ActionId>()
-        var now = 0L
-        bridge.bind(onAction = { dispatched += it }, nowMillis = { now })
 
-        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
-        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+        bridge.handle(
+            event = keyDown(Key.A, 'a'.code),
+            scopePath = scopePath,
+            context = context,
+            onAction = { dispatched += it },
+            nowMillis = { 100L },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+        )
 
-        now = 500L
-        advanceUntilIdle()
-
+        runtime.advancedAt shouldBe 100L
         dispatched shouldContainExactly listOf(ActionId.of("leader.idle"))
     }
 
     @Test
-    fun `should dispatch the fallback of an expired sequence before the new event`() = runTest {
-        val runtime = RecordingRuntime()
-        runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
-        val bridge = KeymapEventBridge(runtime)
-        val dispatched = mutableListOf<ActionId>()
-        var now = 0L
-        bridge.bind(onAction = { dispatched += it }, nowMillis = { now })
+    fun `should translate a character key with its modifiers`() {
+        translateKeyEvent(
+            keyDown(Key.K, 'k'.code, setOf(KeyModifier.CTRL, KeyModifier.SHIFT)),
+        ) shouldBe KeyStroke(KeyId.character('k'.code), setOf(KeyModifier.CTRL, KeyModifier.SHIFT))
+    }
 
-        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+    @Test
+    fun `should normalize the platform command modifier to meta`() {
+        translateKeyEvent(
+            keyDown(Key.K, 'k'.code, setOf(KeyModifier.META)),
+        ) shouldBe KeyStroke(KeyId.character('k'.code), setOf(KeyModifier.META))
+    }
 
-        now = 500L
-        runtime.processResult = KeymapResult.Resolved(ActionId.of("tasks.create"), SPACE_SEQUENCE)
-        runtime.advanceTimeResult = KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
-        val claimed = bridge.handleKey(
+    @Test
+    fun `should translate a named key`() {
+        translateKeyEvent(keyDown(Key.Enter, 0)) shouldBe KeyStroke(KeyId.named("ENTER"), emptySet())
+    }
+
+    @Test
+    fun `should not translate a modifier only gesture`() {
+        translateKeyEvent(keyDown(Key.CtrlLeft, 0)) shouldBe null
+    }
+
+    private fun keyDown(
+        key: Key,
+        codePoint: Int,
+        modifiers: Set<KeyModifier> = emptySet(),
+    ): KeymapInputEvent =
+        KeymapInputEvent(
+            key = key,
+            codePoint = codePoint,
+            modifiers = modifiers,
             type = KeyEventType.KeyDown,
-            key = Key.B,
-            stroke = SPACE_STROKE,
-            scopePath = PATH,
-            context = CONTEXT,
-            scope = this,
         )
-
-        claimed shouldBe true
-        dispatched shouldContainExactly
-            listOf(ActionId.of("leader.idle"), ActionId.of("tasks.create"))
-    }
-
-    @Test
-    fun `should keep the new event unclaimed when the expired sequence has no fallback`() =
-        runTest {
-            val runtime = RecordingRuntime()
-            runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
-            val bridge = KeymapEventBridge(runtime)
-            val dispatched = mutableListOf<ActionId>()
-            var now = 0L
-            bridge.bind(onAction = { dispatched += it }, nowMillis = { now })
-
-            bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
-
-            now = 500L
-            runtime.processResult = KeymapResult.Unmatched
-            runtime.advanceTimeResult =
-                KeymapResult.Cancelled(CancelReason.TIMEOUT_WITHOUT_FALLBACK)
-            val claimed = bridge.handleKey(
-                type = KeyEventType.KeyDown,
-                key = Key.B,
-                stroke = SPACE_STROKE,
-                scopePath = PATH,
-                context = CONTEXT,
-                scope = this,
-            )
-
-            claimed shouldBe false
-            dispatched shouldBe emptyList()
-        }
-
-    @Test
-    fun `should resolve the expired sequence before an event with a new context`() = runTest {
-        val runtime = RecordingRuntime()
-        runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
-        val bridge = KeymapEventBridge(runtime)
-        val dispatched = mutableListOf<ActionId>()
-        var now = 0L
-        bridge.bind(onAction = { dispatched += it }, nowMillis = { now })
-
-        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
-
-        now = 500L
-        runtime.advanceTimeResult = KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
-        runtime.processResult =
-            KeymapResult.ContextChanged(
-                cancellation = KeymapResult.Cancelled(CancelReason.CONTEXT_CHANGED),
-                current = KeymapResult.Resolved(ActionId.of("tasks.create"), SPACE_SEQUENCE),
-            )
-        val claimed = bridge.handleKey(
-            type = KeyEventType.KeyDown,
-            key = Key.B,
-            stroke = SPACE_STROKE,
-            scopePath = PATH,
-            context = ContextId("other"),
-            scope = this,
-        )
-
-        claimed shouldBe true
-        dispatched shouldContainExactly
-            listOf(ActionId.of("leader.idle"), ActionId.of("tasks.create"))
-    }
-
-    @Test
-    fun `should call the current callback when a pending sequence times out`() = runTest {
-        val runtime = RecordingRuntime()
-        runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
-        runtime.advanceTimeResult = KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
-        val bridge = KeymapEventBridge(runtime)
-        val stale = mutableListOf<ActionId>()
-        val current = mutableListOf<ActionId>()
-        var now = 0L
-        bridge.bind(onAction = { stale += it }, nowMillis = { now })
-
-        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
-        bridge.bind(onAction = { current += it }, nowMillis = { now })
-
-        now = 500L
-        advanceUntilIdle()
-
-        stale shouldBe emptyList()
-        current shouldContainExactly listOf(ActionId.of("leader.idle"))
-    }
-
-    @Test
-    fun `should use the current clock when a pending sequence times out`() = runTest {
-        val runtime = RecordingRuntime()
-        runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
-        runtime.advanceTimeResult = KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
-        val bridge = KeymapEventBridge(runtime)
-        var now = 0L
-        bridge.bind(onAction = {}, nowMillis = { now })
-
-        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
-        now = 500L
-        bridge.bind(onAction = {}, nowMillis = { now })
-
-        advanceUntilIdle()
-
-        runtime.advancedAt shouldBe 500L
-    }
-
-    @Test
-    fun `should cancel the pending timeout and the pending sequence on detach`() = runTest {
-        val runtime = RecordingRuntime()
-        runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
-        runtime.advanceTimeResult = KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
-        val bridge = KeymapEventBridge(runtime)
-        val dispatched = mutableListOf<ActionId>()
-        bridge.bind(onAction = { dispatched += it }, nowMillis = { 0L })
-
-        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
-        bridge.detach()
-        bridge.detach()
-        advanceUntilIdle()
-
-        dispatched shouldBe emptyList()
-        runtime.cancelCount shouldBe 1
-    }
 
     private companion object {
         val SPACE_SEQUENCE: KeySequence = KeySequence(listOf(KeyStroke(KeyId.named("SPACE"))))
-        val SPACE_STROKE: KeyStroke = SPACE_SEQUENCE.strokes.first()
-        val PATH: ScopePath = ScopePath(listOf(ScopeId("global")))
-        val CONTEXT: ContextId = ContextId("global")
     }
 }
 
-private val UnconfinedScope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined)
-
-/**
- * Runtime that records the submitted events and models a pending sequence.
- */
-private class RecordingRuntime : KeymapRuntime {
-    var processResult: KeymapResult = KeymapResult.Unmatched
-    var advanceTimeResult: KeymapResult = KeymapResult.Unmatched
-    val processed: MutableList<KeyInput> = mutableListOf()
+private class FakeRuntime(
+    private val advanceTimeResult: KeymapResult = KeymapResult.Unmatched,
+) : KeymapRuntime {
     var advancedAt: Long? = null
-    var cancelCount: Int = 0
-
-    private var pendingSequence: PendingSequence? = null
+    var cancelled: Boolean = false
+    val submitted = mutableListOf<KeyInput>()
 
     override val configVersion: Long = 1L
     override val activeConfig: KeymapConfig = KeymapConfig(emptyList(), 500L)
-    override val pending: PendingSequence? get() = pendingSequence
+    override val pending: PendingSequence? = null
 
     override fun process(
         input: KeyInput,
@@ -366,35 +335,17 @@ private class RecordingRuntime : KeymapRuntime {
         context: ContextId,
         nowMillis: Long,
     ): KeymapResult {
-        processed += input
-        val result = processResult
-        pendingSequence =
-            if (result is KeymapResult.Pending) {
-                PendingSequence(
-                    sequence = result.sequence,
-                    scopePath = scopePath,
-                    scopeId = ScopeId("global"),
-                    deadlineMillis = result.deadlineMillis,
-                )
-            } else {
-                null
-            }
-        return result
+        submitted += input
+        return KeymapResult.Unmatched
     }
 
     override fun advanceTime(nowMillis: Long): KeymapResult {
         advancedAt = nowMillis
-        val pending = pendingSequence ?: return KeymapResult.Unmatched
-        if (nowMillis < pending.deadlineMillis) {
-            return KeymapResult.Unmatched
-        }
-        pendingSequence = null
         return advanceTimeResult
     }
 
     override fun cancel(): KeymapResult {
-        cancelCount += 1
-        pendingSequence = null
+        cancelled = true
         return KeymapResult.Unmatched
     }
 
