@@ -394,7 +394,6 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
     ) {
         cancelTimeout()
         val delayMillis = (deadlineMillis - nowMillis()).coerceAtLeast(0L)
-        val scheduledNow = nowMillis()
         val scheduledHostState = currentHostState()
         timeoutJob = scope.launch {
             delay(delayMillis)
@@ -411,15 +410,15 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
             }
             val now = nowMillis()
             if (now < deadlineMillis &&
-                now > scheduledNow &&
                 runtime.isPending(sequence, deadlineMillis)
             ) {
                 // The coroutine woke up before the host clock reached the
                 // deadline. The timeout is checked again after the remaining
                 // time, so that an early wake up cannot lose the timeout. The
-                // check is only repeated while the host clock advances: a
-                // clock that stands still never reaches the deadline, so it
-                // must not keep the timeout alive forever.
+                // deadline stays the same, and the check is only repeated
+                // while the runtime still waits for the same sequence. The
+                // host clock is monotonic and advances, so the repeated check
+                // reaches the deadline.
                 scheduleTimeout(sequence, deadlineMillis, scope)
                 return@launch
             }

@@ -229,6 +229,41 @@ class KeymapEventBridgeTest {
         }
 
     @Test
+    fun `should keep the timeout when the host clock stands still on the first wake up`() =
+        runTest {
+            val runtime = RecordingRuntime()
+            runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
+            runtime.advanceTimeResult =
+                KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE)
+            val bridge = KeymapEventBridge(runtime)
+            val dispatched = mutableListOf<ActionId>()
+            // The host clock does not move while the coroutine wakes up for
+            // the first time, so the wake up happens without any progress of
+            // the clock.
+            val hostClock = { if (testScheduler.currentTime < 1_000L) 0L else 500L }
+            bridge.bind(onAction = { dispatched += it }, nowMillis = hostClock)
+
+            bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+
+            advanceTimeBy(500)
+            runCurrent()
+
+            dispatched shouldBe emptyList()
+            runtime.pending shouldBe PendingSequence(
+                sequence = SPACE_SEQUENCE,
+                scopePath = PATH,
+                scopeId = ScopeId("global"),
+                deadlineMillis = 500L,
+            )
+
+            advanceTimeBy(500)
+            runCurrent()
+
+            dispatched shouldContainExactly listOf(ActionId.of("leader.idle"))
+            runtime.advancedAt shouldBe 500L
+        }
+
+    @Test
     fun `should not reschedule the timeout of a cancelled pending sequence`() = runTest {
         val runtime = RecordingRuntime()
         runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
@@ -442,7 +477,9 @@ class KeymapEventBridgeTest {
         var now = 0L
         bridge.bind(onAction = { dispatched += it }, nowMillis = { now })
 
-        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+        // The timeout of a pending sequence stays alive while the sequence is
+        // pending, so it is hosted by a scope that ends with the test.
+        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, backgroundScope)
 
         now = 200L
         val claimed = bridge.handleKey(
@@ -451,7 +488,7 @@ class KeymapEventBridgeTest {
             stroke = SPACE_STROKE,
             scopePath = PATH,
             context = CONTEXT,
-            scope = this,
+            scope = backgroundScope,
         )
 
         claimed shouldBe true
@@ -542,7 +579,9 @@ class KeymapEventBridgeTest {
         val bridge = KeymapEventBridge(runtime)
         bridge.bind(onAction = {}, nowMillis = { 0L })
 
-        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, this)
+        // The timeout of a pending sequence stays alive while the sequence is
+        // pending, so it is hosted by a scope that ends with the test.
+        bridge.handleKey(KeyEventType.KeyDown, Key.A, SPACE_STROKE, PATH, CONTEXT, backgroundScope)
         bridge.updateHostContext(CONTEXT, PATH)
 
         runtime.cancelCount shouldBe 0
