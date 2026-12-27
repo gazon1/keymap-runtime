@@ -101,8 +101,9 @@ runtime.advanceTime(1_500L) // Resolved or Cancelled
 - The deadline of a pending sequence starts when the prefix becomes active.
 - A valid continuation that stays pending establishes a new deadline.
 - The host calls `advanceTime` before it submits an event whose timestamp is at
-  or beyond the deadline. The runtime also resolves an expired prefix itself,
-  so a late event never continues an expired sequence.
+  or beyond the deadline. The runtime also protects itself against a host that
+  does not: it cancels the expired prefix and reports its fallback, so a late
+  event never continues an expired sequence.
 - A timeout resolves the shorter complete binding when there is one, and
   cancels the sequence otherwise.
 
@@ -114,7 +115,6 @@ Cancellation reasons:
 | `CONTEXT_CHANGED` | The host changed the context identity or the scope path. |
 | `CONFIG_REPLACED` | A new configuration was published. |
 | `TIMEOUT_WITHOUT_FALLBACK` | The deadline expired and no complete binding existed. |
-| `TIMEOUT_WITH_FALLBACK` | The deadline expired and the complete binding was resolved. |
 | `INVALID_CONTINUATION` | The continuation did not match the pending sequence. |
 
 A cancellation never claims the current event. When it carries a
