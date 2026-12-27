@@ -115,14 +115,15 @@ public object KeymapValidator {
             }
             scope.bindings.groupBy { it.sequence }.forEach { (sequence, bindings) ->
                 if (bindings.size > 1) {
+                    val actions = bindings.map { it.actionId.value }.distinct().joinToString(", ")
                     diagnostics += KeymapDiagnostic(
                         severity = DiagnosticSeverity.ERROR,
                         kind = ConflictKind.DUPLICATE_SEQUENCE,
                         scopeId = scope.id,
                         sequence = sequence,
-                        message = "Sequence '${sequence.describe()}' is bound " +
+                        message = "Sequence '${sequence.toNotation()}' is bound " +
                             "${bindings.size} times in scope " +
-                            "'${scope.id.value}'",
+                            "'${scope.id.value}' to actions $actions",
                     )
                 }
             }
@@ -144,7 +145,7 @@ public object KeymapValidator {
                     kind = ConflictKind.SHADOWS_ANCESTOR,
                     scopeId = scope.id,
                     sequence = binding.sequence,
-                    message = "Binding '${binding.sequence.describe()}' in scope " +
+                    message = "Binding '${binding.sequence.toNotation()}' in scope " +
                         "'${scope.id.value}' shadows an " +
                         "identical ancestor binding",
                 )
@@ -169,7 +170,7 @@ public object KeymapValidator {
                         kind = ConflictKind.PREFIX_BINDING,
                         scopeId = scope.id,
                         sequence = shorter,
-                        message = "Binding '${shorter.describe()}' in scope " +
+                        message = "Binding '${shorter.toNotation()}' in scope " +
                             "'${scope.id.value}' prefixes another binding of the same scope",
                     )
                 }

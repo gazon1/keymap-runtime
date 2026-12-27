@@ -328,6 +328,57 @@ public interface KeymapRuntime {
   like during resolution.
 - `pending` exposes the matched prefix, its scope, and its deadline.
 
+### 4.1 Stateless resolution
+
+The runtime resolves every stroke against the deepest scope of the active path
+that declares a candidate. The same rule is available without any runtime
+state, so that hosts and tests can resolve a stroke against a snapshot
+directly:
+
+```kotlin
+package io.github.gazon1.keymap.core
+
+public object KeymapResolver {
+    public fun resolve(
+        config: KeymapConfig,
+        scopePath: ScopePath,
+        matchedStrokes: List<KeyStroke>,
+        stroke: KeyStroke,
+        ownerScopeId: ScopeId? = null,
+    ): KeymapMatch?
+
+    public fun continuations(
+        config: KeymapConfig,
+        scopePath: ScopePath,
+        matchedStrokes: List<KeyStroke>,
+    ): List<KeySequence>
+
+    public fun fallbackAction(
+        config: KeymapConfig,
+        scopeId: ScopeId,
+        sequence: KeySequence,
+    ): ActionId?
+}
+
+public data class KeymapMatch(
+    public val scopeId: ScopeId,
+    public val actionId: ActionId?,
+    public val hasLongerCandidates: Boolean,
+)
+```
+
+- `resolve` returns the match of the deepest scope that declares a candidate
+  for the given stroke. `actionId` is set when the matched sequence is
+  complete, and `hasLongerCandidates` tells the caller that the prefix waits
+  for a longer sequence.
+- `ownerScopeId` restricts the search to a single scope. The runtime resolves
+  every stroke against the whole active path, so it passes no owner; a host
+  that keeps a sequence inside one scope can pass that scope instead.
+- `continuations` lists the sequences that would continue the given prefix.
+- `fallbackAction` returns the action of a complete binding of the scope that
+  owns a pending sequence. It is the fallback of a timeout and of an invalid
+  continuation.
+
 ## 5. Deviations from the API contract
 
 The implementation follows [Core API and Keyboard Semantics](api-contract.md).
@@ -367,3 +418,7 @@ The `examples` module contains compile tested scenarios for every required case:
 | Compose attachment | `ComposeAttachmentExample.TaskListScreen` |
 | Live update of a binding | `KeymapExamples.liveUpdate()` |
 | Rejected invalid user configuration | `KeymapExamples.invalidUserConfiguration()` |
+| Minimal pure core keymap with a nested scope | `KeymapSequenceExamples.minimalCoreKeymap()` |
+| Invalid continuation with the fallback of the earlier prefix | `KeymapSequenceExamples.invalidContinuation()` |
+| Context change that cancels a pending sequence | `KeymapSequenceExamples.contextChange()` |
+| Diagnostics of a duplicated binding | `KeymapSequenceExamples.duplicateBindingDiagnostics()` |

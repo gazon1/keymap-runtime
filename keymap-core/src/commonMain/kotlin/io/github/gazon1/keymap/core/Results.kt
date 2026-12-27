@@ -82,12 +82,27 @@ public sealed interface KeymapResult {
     }
 }
 
-/** Reason why pending input was cancelled. */
+/**
+ * Reason why pending input was cancelled.
+ *
+ * The reason describes the *previous* pending sequence. It never describes the
+ * current input event, whose consumption is always reported by
+ * [KeymapResult.claimed].
+ */
 public enum class CancelReason {
+    /** The host cancelled the pending sequence explicitly. */
     HOST_REQUEST,
+
+    /** The host changed the context identity or the active scope path. */
     CONTEXT_CHANGED,
+
+    /** A new configuration was published. */
     CONFIG_REPLACED,
+
+    /** The deadline expired and no complete binding could be resolved. */
     TIMEOUT_WITHOUT_FALLBACK,
+
+    /** The continuation did not match any binding of the pending sequence. */
     INVALID_CONTINUATION,
 }
 
