@@ -260,9 +260,12 @@ class KeymapEventBridgeTest {
         runTest {
             val runtime =
                 FakeRuntime(
+                    advanceTimeResult =
+                        KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE),
                     processResult = KeymapResult.Pending(SPACE_SEQUENCE, deadlineMillis = 1_500L),
                 )
             val bridge = KeymapEventBridge(runtime)
+            val dispatched = mutableListOf<ActionId>()
 
             // The cleanup of an attachment that is replaced by a new one.
             bridge.detach()
@@ -275,7 +278,7 @@ class KeymapEventBridgeTest {
                 event = keyDown(Key.A, 'a'.code),
                 scopePath = scopePath,
                 context = context,
-                onAction = {},
+                onAction = { dispatched += it },
                 nowMillis = { 100L },
                 scope = this,
             )
@@ -288,6 +291,13 @@ class KeymapEventBridgeTest {
 
             runtime.cancelCount shouldBe 2
             runtime.pending shouldBe null
+
+            // The timeout of the pending sequence must not survive the
+            // cleanup: the virtual time passes the deadline of the sequence.
+            testScheduler.advanceUntilIdle()
+
+            runtime.advanceTimeCount shouldBe 1
+            dispatched shouldContainExactly listOf(ActionId.of("leader.idle"))
         }
 
     @Test
@@ -359,6 +369,7 @@ private class FakeRuntime(
     private val processResult: KeymapResult = KeymapResult.Unmatched,
 ) : KeymapRuntime {
     var advancedAt: Long? = null
+    var advanceTimeCount: Int = 0
     var cancelled: Boolean = false
     var cancelCount: Int = 0
     val submitted = mutableListOf<KeyInput>()
@@ -390,6 +401,7 @@ private class FakeRuntime(
 
     override fun advanceTime(nowMillis: Long): KeymapResult {
         advancedAt = nowMillis
+        advanceTimeCount += 1
         return advanceTimeResult
     }
 
