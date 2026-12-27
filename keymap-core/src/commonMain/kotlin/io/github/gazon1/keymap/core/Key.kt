@@ -41,17 +41,14 @@ public value class KeyId private constructor(public val value: String) {
          * @throws IllegalArgumentException when the code point is not a valid Unicode scalar value.
          */
         public fun character(codePoint: Int): KeyId {
-            require(codePoint in 0..MAX_CODE_POINT && Character.isValidCodePoint(codePoint)) {
+            require(codePoint in 0..MAX_UNICODE_CODE_POINT) {
                 "Invalid Unicode code point $codePoint"
             }
             require(codePoint !in SURROGATE_RANGE) {
                 "Surrogate code points are not valid Unicode scalar values: $codePoint"
             }
-            return KeyId(String(Character.toChars(codePoint)))
+            return KeyId(codePointToString(codePoint))
         }
-
-        private const val MAX_CODE_POINT = 0x10FFFF
-        private val SURROGATE_RANGE = 0xD800..0xDFFF
     }
 }
 

@@ -62,6 +62,35 @@ class KeyModelTest {
     }
 
     @Test
+    fun `should accept the boundaries of the unicode scalar value range`() {
+        KeyId.character(0x0000).value shouldBe "\u0000"
+        KeyId.character(0xFFFF).value shouldBe "\uFFFF"
+        KeyId.character(0xD7FF).value shouldBe "\uD7FF"
+        KeyId.character(0xE000).value shouldBe "\uE000"
+        KeyId.character(0x10000).value shouldBe "\uD800\uDC00"
+        KeyId.character(0x10FFFF).value shouldBe "\uDBFF\uDFFF"
+    }
+
+    @Test
+    fun `should reject code points that are not unicode scalar values`() {
+        listOf(-1, -0x10000, 0xD800, 0xDBFF, 0xDC00, 0xDFFF, 0x110000).forEach { codePoint ->
+            assertFailsWith<IllegalArgumentException> { KeyId.character(codePoint) }
+        }
+    }
+
+    @Test
+    fun `should round trip a character key through its notation`() {
+        listOf(0x0000, 0x0041, 0x00E9, 0xFFFF, 0x10000, 0x1F600, 0x10FFFF).forEach { codePoint ->
+            val key = KeyId.character(codePoint)
+
+            val notation = KeySequence(listOf(KeyStroke(key))).toNotation()
+            val parsed = parseKeySequence(notation)
+
+            parsed shouldBe KeySequence(listOf(KeyStroke(key)))
+        }
+    }
+
+    @Test
     fun `should reject malformed modifier separators`() {
         assertFailsWith<IllegalArgumentException> { parseKeySequence("Ctrl++K") }
         assertFailsWith<IllegalArgumentException> { parseKeySequence("+K") }
