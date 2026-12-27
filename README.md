@@ -6,6 +6,37 @@ The library resolves key chords and key sequences against nested scopes, manages
 in-progress sequences, and exposes runtime keymap updates. It does **not** own
 application commands, business logic, persistence, or focus policy.
 
+## Quick start
+
+```kotlin
+import io.github.gazon1.keymap.core.DefaultKeymapRuntime
+import io.github.gazon1.keymap.core.ScopeId
+import io.github.gazon1.keymap.core.ScopePath
+import io.github.gazon1.keymap.core.dsl.keymap
+
+val keymap = keymap(prefixTimeoutMillis = 500) {
+    scope("global") {
+        bind("Ctrl+K", action = "tasks.create")
+
+        sequence("Space") {
+            bind("t c", action = "tasks.complete")
+        }
+    }
+
+    scope("task-list", parent = "global") {
+        bind("Enter", action = "tasks.edit")
+    }
+}
+
+val runtime = DefaultKeymapRuntime(keymap)
+```
+
+The action identifiers are opaque strings. The application owns the mapping
+from an action identifier to a command, the persistence of the user settings,
+and the focus lifecycle. See the
+[Consumer Integration Guide](docs/consumer-guide.md) for the complete workflow,
+and the [examples](examples) for compile tested scenarios.
+
 ## Scope
 
 - Pure Kotlin keymap model and resolver.
@@ -22,64 +53,24 @@ application commands, business logic, persistence, or focus policy.
 - Persistence of user preferences.
 - A built-in settings editor or Which-key UI.
 - Full Vim/Emacs emulation, user scripting, or plugin execution.
+- iOS and Native targets.
 
 ## Project structure
 
-- `keymap-core/` — pure Kotlin multiplatform library: key model, validator,
-  runtime, and the declarative DSL. Targets Android and JVM Desktop.
-- `keymap-compose/` — Compose Multiplatform adapter. Depends on `keymap-core`,
+- `keymap-core/` — pure Kotlin model, validator, runtime, and declarative DSL.
+- `keymap-compose/` — Compose Multiplatform adapter; it depends on the core,
   never the other way round.
-- `examples/` — executable, compile tested usage examples.
-- `docs/` — architecture, the normative API contract, and the public API
-  description.
+- `examples/` — executable usage examples, compile tested against the public API.
+- `docs/` — architecture, API contract, public API, and consumer guide.
 
-## Usage
+## Documentation
 
-Declare the built-in keymap with the DSL:
-
-```kotlin
-val defaults = keymap {
-    scope("global") {
-        bind("Ctrl+K", action = "tasks.create")
-        sequence("Space") {
-            bind("t c", action = "tasks.complete")
-        }
-    }
-
-    scope("task-list", parent = "global") {
-        bind("Enter", action = "tasks.edit")
-    }
-}
-
-val runtime = DefaultKeymapRuntime(defaults)
-```
-
-Attach the runtime to a Compose subtree. The host owns the scope path, the
-context identity, and the mapping of action identifiers to behaviour:
-
-```kotlin
-Column(
-    modifier = Modifier.keymapHandler(
-        runtime = runtime,
-        scopePath = ScopePath(listOf(ScopeId("global"), ScopeId("task-list"))),
-        context = ContextId("task-list"),
-        onAction = { actionId -> dispatcher.dispatch(actionId) },
-    ),
-) {
-    // ...
-}
-```
-
-User bindings are described as data and published without recompiling the
-application:
-
-```kotlin
-val draft = keymapFrom(loadUserSettings())
-val validation = runtime.replaceConfig(draft.config)
-```
-
-The public API is described in [Public API](docs/public-api.md); the runtime
-semantics are fixed by [Core API and Keyboard Semantics](docs/api-contract.md).
+- [Architecture](docs/architecture.md) — the design contract.
+- [Core API and Keyboard Semantics](docs/api-contract.md) — the normative
+  runtime semantics.
+- [Public API](docs/public-api.md) — the consumer facing API surface.
+- [Consumer Integration Guide](docs/consumer-guide.md) — how an application
+  integrates the runtime.
 
 ## Status
 
@@ -92,9 +83,7 @@ See [Architecture](docs/architecture.md) for the current design contract.
 ./gradlew build
 ```
 
-The build targets Android and JVM Desktop only. Android artifacts are produced
-by `:keymap-core:assembleDebug` and `:keymap-compose:assembleDebug`, the desktop
-tests run as `:keymap-core:jvmTest` and `:keymap-compose:jvmTest`.
+The build covers the Android and the JVM Desktop targets.
 
 ## License
 

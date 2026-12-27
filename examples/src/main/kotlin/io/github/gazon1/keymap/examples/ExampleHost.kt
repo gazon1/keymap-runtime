@@ -42,9 +42,25 @@ class ActionDispatcher {
 class ExampleHost(
     val runtime: KeymapRuntime,
     val dispatcher: ActionDispatcher = ActionDispatcher(),
-    val scopePath: ScopePath = ScopePath(listOf(ScopeId("global"), ScopeId("task-list"))),
-    val context: ContextId = ContextId("task-list"),
+    scopePath: ScopePath = ScopePath(listOf(ScopeId("global"), ScopeId("task-list"))),
+    context: ContextId = ContextId("task-list"),
 ) {
+    /**
+     * The active scope path.
+     *
+     * The host updates it when the active scope changes, for example when the
+     * user opens another screen.
+     */
+    var scopePath: ScopePath = scopePath
+
+    /**
+     * The opaque context identity.
+     *
+     * The host updates it when the effective focus owner changes, so that a
+     * pending sequence never crosses two contexts.
+     */
+    var context: ContextId = context
+
     private var lastEventId: Long = 0L
 
     /** Presses a single key stroke written in the compact textual notation. */

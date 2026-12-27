@@ -3,6 +3,7 @@ package io.github.gazon1.keymap.examples
 import io.github.gazon1.keymap.core.ActionId
 import io.github.gazon1.keymap.core.DefaultKeymapRuntime
 import io.github.gazon1.keymap.core.KeymapConfig
+import io.github.gazon1.keymap.core.KeymapDiagnostic
 import io.github.gazon1.keymap.core.KeymapResult
 import io.github.gazon1.keymap.core.ScopeId
 import io.github.gazon1.keymap.core.ScopePath
@@ -11,6 +12,7 @@ import io.github.gazon1.keymap.core.dsl.KeymapDraft
 import io.github.gazon1.keymap.core.dsl.KeymapSpec
 import io.github.gazon1.keymap.core.dsl.ScopeSpec
 import io.github.gazon1.keymap.core.dsl.keymapFrom
+import io.github.gazon1.keymap.core.toNotation
 
 /**
  * Executable examples of the public API of the keymap runtime.
@@ -319,6 +321,23 @@ object KeymapExamples {
 }
 
 /**
+ * Renders a diagnostic for the output of the examples.
+ *
+ * @param diagnostic diagnostic of the validator.
+ * @return readable description of the diagnostic.
+ */
+private fun describe(diagnostic: KeymapDiagnostic): String =
+    diagnostic.severity.name +
+        " " +
+        diagnostic.kind +
+        " in scope '" +
+        (diagnostic.scopeId?.value ?: "-") +
+        "' for sequence '" +
+        (diagnostic.sequence?.toNotation() ?: "-") +
+        "': " +
+        diagnostic.message
+
+/**
  * Runs all examples and prints the dispatched actions.
  */
 public fun main() {
@@ -334,5 +353,20 @@ public fun main() {
             KeymapExamples.invalidUserConfiguration().let {
                 "rejected=" + it.rejected + ", dispatched=" + it.dispatched
             },
+    )
+    println("minimal core keymap: " + KeymapSequenceExamples.minimalCoreKeymap())
+    val invalidContinuation = KeymapSequenceExamples.invalidContinuation()
+    println(
+        "invalid continuation: claimed=" + invalidContinuation.claimed +
+            ", dispatched=" + invalidContinuation.dispatched,
+    )
+    val contextChange = KeymapSequenceExamples.contextChange()
+    println(
+        "context change: " + contextChange.cancellationReason +
+            ", dispatched=" + contextChange.dispatched,
+    )
+    println(
+        "duplicate binding diagnostics: " +
+            KeymapSequenceExamples.duplicateBindingDiagnostics().map(::describe),
     )
 }

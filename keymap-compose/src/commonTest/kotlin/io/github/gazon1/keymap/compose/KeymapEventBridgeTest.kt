@@ -19,6 +19,7 @@ import io.github.gazon1.keymap.core.ScopePath
 import io.github.gazon1.keymap.core.ValidationResult
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -255,6 +256,51 @@ class KeymapEventBridgeTest {
     }
 
     @Test
+    fun `should cancel the pending sequence when the bridge is detached again after a reuse`() =
+        runTest {
+            val runtime =
+                FakeRuntime(
+                    advanceTimeResult =
+                        KeymapResult.Resolved(ActionId.of("leader.idle"), SPACE_SEQUENCE),
+                    processResult = KeymapResult.Pending(SPACE_SEQUENCE, deadlineMillis = 1_500L),
+                )
+            val bridge = KeymapEventBridge(runtime)
+            val dispatched = mutableListOf<ActionId>()
+
+            // The cleanup of an attachment that is replaced by a new one.
+            bridge.detach()
+
+            runtime.cancelCount shouldBe 1
+
+            // The same bridge handles the events of the new attachment and
+            // starts a pending sequence again.
+            bridge.handle(
+                event = keyDown(Key.A, 'a'.code),
+                scopePath = scopePath,
+                context = context,
+                onAction = { dispatched += it },
+                nowMillis = { 100L },
+                scope = this,
+            )
+
+            runtime.submitted.size shouldBe 1
+            runtime.pending shouldNotBe null
+
+            // The final cleanup of the modifier, which leaves the composition.
+            bridge.detach()
+
+            runtime.cancelCount shouldBe 2
+            runtime.pending shouldBe null
+
+            // The timeout of the pending sequence must not survive the
+            // cleanup: the virtual time passes the deadline of the sequence.
+            testScheduler.advanceUntilIdle()
+
+            runtime.advanceTimeCount shouldBe 1
+            dispatched shouldContainExactly listOf(ActionId.of("leader.idle"))
+        }
+
+    @Test
     fun `should resolve an expired sequence before the next event`() {
         val runtime =
             FakeRuntime(
@@ -320,14 +366,19 @@ class KeymapEventBridgeTest {
 
 private class FakeRuntime(
     private val advanceTimeResult: KeymapResult = KeymapResult.Unmatched,
+    private val processResult: KeymapResult = KeymapResult.Unmatched,
 ) : KeymapRuntime {
     var advancedAt: Long? = null
+    var advanceTimeCount: Int = 0
     var cancelled: Boolean = false
+    var cancelCount: Int = 0
     val submitted = mutableListOf<KeyInput>()
 
     override val configVersion: Long = 1L
     override val activeConfig: KeymapConfig = KeymapConfig(emptyList(), 500L)
-    override val pending: PendingSequence? = null
+    private var pendingSequence: PendingSequence? = null
+
+    override val pending: PendingSequence? get() = pendingSequence
 
     override fun process(
         input: KeyInput,
@@ -336,17 +387,32 @@ private class FakeRuntime(
         nowMillis: Long,
     ): KeymapResult {
         submitted += input
-        return KeymapResult.Unmatched
+        if (processResult is KeymapResult.Pending) {
+            pendingSequence =
+                PendingSequence(
+                    sequence = processResult.sequence,
+                    scopePath = scopePath,
+                    scopeId = scopePath.leaf,
+                    deadlineMillis = processResult.deadlineMillis,
+                )
+        }
+        return processResult
     }
 
     override fun advanceTime(nowMillis: Long): KeymapResult {
         advancedAt = nowMillis
+        advanceTimeCount += 1
         return advanceTimeResult
     }
 
     override fun cancel(): KeymapResult {
         cancelled = true
-        return KeymapResult.Unmatched
+        cancelCount += 1
+        if (pendingSequence == null) {
+            return KeymapResult.Unmatched
+        }
+        pendingSequence = null
+        return KeymapResult.Cancelled(CancelReason.HOST_REQUEST)
     }
 
     override fun replaceConfig(config: KeymapConfig): ValidationResult = ValidationResult(emptyList())

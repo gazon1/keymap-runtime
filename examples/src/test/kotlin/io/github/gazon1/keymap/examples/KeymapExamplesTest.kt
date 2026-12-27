@@ -1,7 +1,10 @@
 package io.github.gazon1.keymap.examples
 
 import io.github.gazon1.keymap.core.ActionId
+import io.github.gazon1.keymap.core.CancelReason
+import io.github.gazon1.keymap.core.ConflictKind
 import io.github.gazon1.keymap.core.DefaultKeymapRuntime
+import io.github.gazon1.keymap.core.DiagnosticSeverity
 import io.github.gazon1.keymap.core.KeymapResult
 import io.github.gazon1.keymap.core.ScopeId
 import io.github.gazon1.keymap.core.ScopePath
@@ -53,6 +56,55 @@ class KeymapExamplesTest {
         outcome.rejected shouldBe true
         outcome.diagnostics.isNotEmpty() shouldBe true
         outcome.dispatched shouldContainExactly listOf("tasks.create")
+    }
+
+    @Test
+    fun `should resolve a minimal keymap with a nested scope`() {
+        KeymapSequenceExamples.minimalCoreKeymap() shouldContainExactly
+            listOf("app.save", "tasks.edit")
+    }
+
+    @Test
+    fun `should dispatch the fallback of the prefix and leave the invalid stroke unclaimed`() {
+        val outcome = KeymapSequenceExamples.invalidContinuation()
+
+        outcome.claimed shouldBe false
+        outcome.dispatched shouldContainExactly listOf("help.open", "tasks.create")
+    }
+
+    @Test
+    fun `should cancel a pending sequence when the host context changes`() {
+        val outcome = KeymapSequenceExamples.contextChange()
+
+        outcome.cancellationReason shouldBe CancelReason.CONTEXT_CHANGED
+        outcome.dispatched shouldBe emptyList()
+    }
+
+    @Test
+    fun `should report the diagnostics of a duplicated binding`() {
+        val diagnostics = KeymapSequenceExamples.duplicateBindingDiagnostics()
+
+        val globalScope = defaultKeymap.scopes.first { it.id == ScopeId("global") }
+        val duplicated = globalScope.bindings.first()
+        val diagnostic =
+            diagnostics.single {
+                it.scopeId == globalScope.id && it.sequence == duplicated.sequence
+            }
+
+        diagnostic.severity shouldBe DiagnosticSeverity.ERROR
+        diagnostic.kind shouldBe ConflictKind.DUPLICATE_SEQUENCE
+        diagnostic.scopeId shouldBe ScopeId("global")
+        diagnostic.sequence shouldBe duplicated.sequence
+    }
+
+    @Test
+    fun `should report every duplicated binding as an error`() {
+        val diagnostics = KeymapSequenceExamples.duplicateBindingDiagnostics()
+
+        val duplicates = diagnostics.filter { it.kind == ConflictKind.DUPLICATE_SEQUENCE }
+
+        duplicates.isNotEmpty() shouldBe true
+        duplicates.forEach { it.severity shouldBe DiagnosticSeverity.ERROR }
     }
 
     @Test

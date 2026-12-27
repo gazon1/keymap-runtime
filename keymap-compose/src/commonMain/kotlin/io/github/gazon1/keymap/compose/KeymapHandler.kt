@@ -162,7 +162,6 @@ internal fun KeyEvent.toKeymapInputEvent(): KeymapInputEvent =
 internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
     private var lastEventId: Long = 0L
     private var timeoutJob: Job? = null
-    private var detached: Boolean = false
     private val pressedKeys: MutableSet<Key> = mutableSetOf()
     private var lastScopePath: ScopePath? = null
     private var lastContext: ContextId? = null
@@ -223,13 +222,12 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
     /**
      * Releases the resources of the bridge and cancels the pending sequence.
      *
-     * Detaching twice has no additional effect.
+     * Detaching is repeatable: every call cancels the pending sequence of the
+     * runtime. The bridge stays usable after a detach, because the modifier
+     * keeps the same bridge when it is recreated for a new scope path or a new
+     * context, so a later detach has to clean up the runtime again.
      */
     fun detach() {
-        if (detached) {
-            return
-        }
-        detached = true
         cancelTimeout()
         pressedKeys.clear()
         runtime.cancel()
