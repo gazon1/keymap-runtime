@@ -6,7 +6,9 @@ package io.github.gazon1.keymap.core
  * The [claimed] flag always describes the *current* input event: only results
  * that resolved or extended a sequence claim the event. Results produced by
  * [KeymapRuntime.advanceTime] describe a timeout resolution and never consume
- * an event.
+ * an event. The same holds for the timeout that [KeymapRuntime.process] resolves
+ * when the host did not advance the time before the event: such a result
+ * describes the timeout of the expired sequence, not the current event.
  */
 public sealed interface KeymapResult {
     /** Whether the current input event was claimed by the runtime. */

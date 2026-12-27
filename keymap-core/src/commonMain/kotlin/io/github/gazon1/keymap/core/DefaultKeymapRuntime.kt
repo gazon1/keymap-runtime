@@ -57,20 +57,26 @@ public class DefaultKeymapRuntime(config: KeymapConfig) : KeymapRuntime {
         }
 
         val pending = pendingState
-        if (pending != null && nowMillis >= pending.deadlineMillis) {
-            pendingState = null
-            return KeymapResult.Cancelled(
-                reason = CancelReason.TIMEOUT_WITHOUT_FALLBACK,
-                fallbackActionId = fallbackActionOf(pending),
-            )
-        }
         if (pending != null && (pending.context != context || pending.scopePath != scopePath)) {
+            // A change of the host state cancels the pending sequence before
+            // the deadline of that sequence is considered: the fallback of a
+            // sequence that belongs to the previous context is never
+            // dispatched after the host changed the context or the scope
+            // path.
             pendingState = null
             val current = resolve(input.stroke, scopePath, context, null, nowMillis)
             return KeymapResult.ContextChanged(
                 cancellation = KeymapResult.Cancelled(CancelReason.CONTEXT_CHANGED),
                 current = current,
             )
+        }
+        if (pending != null && nowMillis >= pending.deadlineMillis) {
+            // The host did not advance the time before the event, so the
+            // expired sequence is resolved here. The result is the same as
+            // the result of advanceTime: a shorter complete binding resolves
+            // its action, a prefix without one is cancelled.
+            pendingState = null
+            return timeoutResult(pending)
         }
 
         return resolve(input.stroke, scopePath, context, pending, nowMillis)

@@ -411,6 +411,49 @@ class KeymapEventBridgeTest {
         }
 
     @Test
+    fun `should not dispatch the fallback of an expired sequence of a previous context`() =
+        runTest {
+            val runtime = DefaultKeymapRuntime(PENDING_CONFIG)
+            val bridge = KeymapEventBridge(runtime)
+            val dispatched = mutableListOf<ActionId>()
+            var now = 0L
+            bridge.bind(onAction = { dispatched += it }, nowMillis = { now })
+
+            bridge.handleKey(
+                type = KeyEventType.KeyDown,
+                key = Key.Spacebar,
+                stroke = SPACE_STROKE,
+                scopePath = PATH,
+                context = CONTEXT,
+                scope = this,
+            )
+            runtime.pending?.sequence shouldBe SPACE_SEQUENCE
+
+            // The host switches to another context exactly at the deadline of
+            // the pending sequence.
+            now = 500L
+            val claimed = bridge.handleKey(
+                type = KeyEventType.KeyDown,
+                key = Key.Enter,
+                stroke = ENTER_STROKE,
+                scopePath = PATH,
+                context = ContextId("other"),
+                scope = this,
+            )
+
+            claimed shouldBe true
+            // The fallback of the abandoned sequence is never dispatched, and
+            // the new event is processed in the new context.
+            dispatched shouldContainExactly listOf(ActionId.of("tasks.edit"))
+            runtime.pending shouldBe null
+
+            advanceUntilIdle()
+
+            // The cancelled timeout does not call the callback later.
+            dispatched shouldContainExactly listOf(ActionId.of("tasks.edit"))
+        }
+
+    @Test
     fun `should call the current callback when a pending sequence times out`() = runTest {
         val runtime = RecordingRuntime()
         runtime.processResult = KeymapResult.Pending(SPACE_SEQUENCE, 500L)
@@ -725,6 +768,7 @@ class KeymapEventBridgeTest {
     private companion object {
         val SPACE_SEQUENCE: KeySequence = KeySequence(listOf(KeyStroke(KeyId.named("SPACE"))))
         val SPACE_STROKE: KeyStroke = SPACE_SEQUENCE.strokes.first()
+        val ENTER_STROKE: KeyStroke = parseKeySequence("Enter").strokes.first()
         val A_STROKE: KeyStroke = parseKeySequence("A").strokes.first()
         val PATH: ScopePath = ScopePath(listOf(ScopeId("global")))
         val CONTEXT: ContextId = ContextId("global")
@@ -736,6 +780,20 @@ class KeymapEventBridgeTest {
                     bindings = listOf(Binding(parseKeySequence("A"), ActionId.of("tasks.create"))),
                 ),
             ),
+        )
+        val PENDING_CONFIG: KeymapConfig = KeymapConfig(
+            listOf(
+                ScopeDefinition(
+                    id = ScopeId("global"),
+                    parentId = null,
+                    bindings = listOf(
+                        Binding(parseKeySequence("Space"), ActionId.of("help.open")),
+                        Binding(parseKeySequence("Space t c"), ActionId.of("tasks.complete")),
+                        Binding(parseKeySequence("Enter"), ActionId.of("tasks.edit")),
+                    ),
+                ),
+            ),
+            prefixTimeoutMillis = 500L,
         )
     }
 }
