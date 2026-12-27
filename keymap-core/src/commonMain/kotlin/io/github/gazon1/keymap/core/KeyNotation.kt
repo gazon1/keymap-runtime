@@ -37,8 +37,11 @@ public fun KeySequence.toNotation(): String = strokes.joinToString(" ") { stroke
 }
 
 private fun parseKeyStroke(token: String): KeyStroke {
-    val parts = token.split('+').map { it.trim() }.filter { it.isNotEmpty() }
+    val parts = token.split('+').map { it.trim() }
     require(parts.isNotEmpty()) { "A key stroke must not be empty" }
+    require(parts.none { it.isEmpty() }) {
+        "Invalid key stroke '$token': it must not contain an empty component"
+    }
     val keyPart = parts.last()
     val modifiers = parts.dropLast(1).map { part ->
         MODIFIER_ALIASES[part.lowercase()]
@@ -47,9 +50,10 @@ private fun parseKeyStroke(token: String): KeyStroke {
     return KeyStroke(parseKey(keyPart, token), modifiers)
 }
 
-private fun parseKey(part: String, token: String): KeyId =
-    if (part.length == 1) {
-        KeyId.character(part[0].code)
+private fun parseKey(part: String, token: String): KeyId {
+    val codePoint = part.singleCodePoint()
+    return if (codePoint != null) {
+        KeyId.character(codePoint)
     } else {
         try {
             KeyId.named(part)
@@ -57,6 +61,36 @@ private fun parseKey(part: String, token: String): KeyId =
             throw IllegalArgumentException("Unknown key '$part' in key stroke '$token'", error)
         }
     }
+}
+
+/**
+ * Code point of this text when it is exactly one Unicode scalar value.
+ *
+ * A supplementary character is encoded as a surrogate pair, so its length in
+ * UTF-16 code units is two.
+ */
+private fun String.singleCodePoint(): Int? {
+    if (length == 1) {
+        val code = this[0].code
+        return if (code in LOW_SURROGATE_RANGE) null else code
+    }
+    if (length == 2) {
+        val first = this[0].code
+        val second = this[1].code
+        if (first in HIGH_SURROGATE_RANGE && second in LOW_SURROGATE_RANGE) {
+            return SUPPLEMENTARY_CODE_POINT_OFFSET +
+                ((first - HIGH_SURROGATE_START) shl 10) +
+                (second - LOW_SURROGATE_START)
+        }
+    }
+    return null
+}
+
+private const val HIGH_SURROGATE_START = 0xD800
+private const val LOW_SURROGATE_START = 0xDC00
+private const val SUPPLEMENTARY_CODE_POINT_OFFSET = 0x10000
+private val HIGH_SURROGATE_RANGE = HIGH_SURROGATE_START..0xDBFF
+private val LOW_SURROGATE_RANGE = LOW_SURROGATE_START..0xDFFF
 
 private val MODIFIER_ALIASES: Map<String, Modifier> = mapOf(
     "ctrl" to Modifier.CTRL,

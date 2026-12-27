@@ -1,8 +1,10 @@
 package io.github.gazon1.keymap.compose
 
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.input.key.Key
@@ -63,69 +65,162 @@ public fun Modifier.keymapHandler(
 ): Modifier = composed(
     inspectorInfo = debugInspectorInfo { name = "keymapHandler" },
 ) {
-    val bridge = remember(runtime, nowMillis) { KeymapEventBridge(runtime) }
+    val bridge = remember(runtime) { KeymapEventBridge(runtime) }
     val scope = rememberCoroutineScope()
+    val currentOnAction by rememberUpdatedState(onAction)
+    val currentNowMillis by rememberUpdatedState(nowMillis)
 
-    DisposableEffect(runtime) {
-        onDispose {
-            bridge.cancelTimeout()
-            runtime.cancel()
-        }
+    DisposableEffect(bridge) {
+        bridge.bind(
+            onAction = { actionId -> currentOnAction(actionId) },
+            nowMillis = { currentNowMillis() },
+        )
+        onDispose { bridge.detach() }
     }
 
     onPreviewKeyEvent { event ->
-        bridge.handle(event, scopePath, context, onAction, nowMillis, scope)
+        bridge.handle(event, scopePath, context, scope)
     }
 }
 
 /**
  * Current monotonic time in milliseconds.
  *
- * The value is only meaningful for differences: it never goes backwards and is
- * not related to wall-clock time.
+ * The value is measured against a single mark that is taken when the clock of
+ * the process is created, so it never goes backwards and is not related to
+ * wall-clock time.
  *
  * @return current monotonic time in milliseconds.
  */
-public fun monotonicNowMillis(): Long =
-    MonotonicTimeSource.markNow().elapsedNow().inWholeMilliseconds
+public fun monotonicNowMillis(): Long = ProcessClock.nowMillis()
 
-private val MonotonicTimeSource = TimeSource.Monotonic
+private val ProcessClock = MonotonicClock(TimeSource.Monotonic)
 
+/**
+ * Adapter between the Compose key events and the keymap runtime.
+ *
+ * The bridge owns the state of one attachment: the identifier of the last
+ * submitted event, the keys that are currently held down, and the job that
+ * resolves an expired pending sequence.
+ *
+ * @param runtime runtime that resolves the key events.
+ */
 internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
     private var lastEventId: Long = 0L
     private var timeoutJob: Job? = null
+    private var detached: Boolean = false
+    private var context: ContextId? = null
+    private val pressedKeys: MutableSet<Key> = mutableSetOf()
+    private var onAction: (ActionId) -> Unit = {}
+    private var nowMillis: () -> Long = { 0L }
 
+    /**
+     * Binds the callbacks of the host.
+     *
+     * The bridge keeps the callbacks instead of a snapshot of them, so a
+     * timeout that is already scheduled calls the callback that is current
+     * when it fires.
+     *
+     * @param onAction callback of a resolved action.
+     * @param nowMillis provider of the current monotonic time in milliseconds.
+     */
+    fun bind(
+        onAction: (ActionId) -> Unit,
+        nowMillis: () -> Long,
+    ) {
+        this.onAction = onAction
+        this.nowMillis = nowMillis
+    }
+
+    /**
+     * Routes one Compose key event into the runtime.
+     *
+     * @param event observed key event.
+     * @param scopePath root-to-leaf path of the currently active scopes.
+     * @param context opaque host context identity.
+     * @param scope scope that hosts the job of a pending timeout.
+     * @return whether the runtime claimed the event.
+     */
     fun handle(
         event: KeyEvent,
         scopePath: ScopePath,
         context: ContextId,
-        onAction: (ActionId) -> Unit,
-        nowMillis: () -> Long,
         scope: CoroutineScope,
     ): Boolean {
-        if (event.type != KeyEventType.KeyDown) {
+        val stroke = if (event.type == KeyEventType.KeyDown) event.toKeyStroke() else null
+        return handleKey(event.type, event.key, stroke, scopePath, context, scope)
+    }
+
+    internal fun handleKey(
+        type: KeyEventType,
+        key: Key,
+        stroke: KeyStroke?,
+        scopePath: ScopePath,
+        context: ContextId,
+        scope: CoroutineScope,
+    ): Boolean {
+        if (type == KeyEventType.KeyUp) {
+            pressedKeys.remove(key)
             return false
         }
-        val stroke = event.toKeyStroke() ?: return false
-        cancelTimeout()
+        if (type != KeyEventType.KeyDown) {
+            return false
+        }
+        if (this.context != null && this.context != context) {
+            pressedKeys.clear()
+        }
+        this.context = context
+        if (!pressedKeys.add(key)) {
+            // The key is already held down, so the event is an auto repeat. It
+            // neither advances a sequence nor cancels a pending timeout.
+            return false
+        }
+        val stroke = stroke ?: return false
+
+        val now = nowMillis()
+        // An expired sequence is resolved before the new event is processed: the
+        // fallback of the expired sequence is dispatched first, and the new
+        // event is processed against an empty sequence state.
+        dispatchTimeout(runtime.advanceTime(now))
         val result = runtime.process(
             input = KeyInput(eventId = nextEventId(), stroke = stroke),
             scopePath = scopePath,
             context = context,
-            nowMillis = nowMillis(),
+            nowMillis = now,
         )
-        return dispatch(result, onAction, nowMillis, scope)
+        val claimed = dispatch(result, scope)
+        if (!keepsPending(result)) {
+            cancelTimeout()
+        }
+        return claimed
     }
 
+    /**
+     * Cancels the job of a pending timeout.
+     */
     fun cancelTimeout() {
         timeoutJob?.cancel()
         timeoutJob = null
     }
 
+    /**
+     * Detaches the bridge from the runtime.
+     *
+     * The pending timeout is cancelled and the pending sequence of the runtime
+     * is cancelled as well. Detaching twice has no additional effect.
+     */
+    fun detach() {
+        if (detached) {
+            return
+        }
+        detached = true
+        cancelTimeout()
+        pressedKeys.clear()
+        runtime.cancel()
+    }
+
     internal fun dispatch(
         result: KeymapResult,
-        onAction: (ActionId) -> Unit,
-        nowMillis: () -> Long,
         scope: CoroutineScope,
     ): Boolean = when (result) {
         is KeymapResult.Resolved -> {
@@ -134,13 +229,13 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
         }
 
         is KeymapResult.Pending -> {
-            scheduleTimeout(result.deadlineMillis, nowMillis, onAction, scope)
+            scheduleTimeout(result.deadlineMillis, scope)
             true
         }
 
         is KeymapResult.ContextChanged -> {
             result.cancellation.fallbackActionId?.let(onAction)
-            dispatch(result.current, onAction, nowMillis, scope)
+            dispatch(result.current, scope)
         }
 
         is KeymapResult.Cancelled -> {
@@ -154,19 +249,33 @@ internal class KeymapEventBridge(private val runtime: KeymapRuntime) {
 
     private fun scheduleTimeout(
         deadlineMillis: Long,
-        nowMillis: () -> Long,
-        onAction: (ActionId) -> Unit,
         scope: CoroutineScope,
     ) {
+        cancelTimeout()
         val delayMillis = (deadlineMillis - nowMillis()).coerceAtLeast(0L)
         timeoutJob = scope.launch {
             delay(delayMillis)
-            val result = runtime.advanceTime(nowMillis())
-            if (result is KeymapResult.Resolved) {
-                onAction(result.actionId)
-            }
+            timeoutJob = null
+            dispatchTimeout(runtime.advanceTime(nowMillis()))
         }
     }
+
+    private fun dispatchTimeout(result: KeymapResult) {
+        when (result) {
+            is KeymapResult.Resolved -> onAction(result.actionId)
+            is KeymapResult.Cancelled -> result.fallbackActionId?.let(onAction)
+            else -> Unit
+        }
+    }
+
+    private fun keepsPending(result: KeymapResult): Boolean = when (effectiveResult(result)) {
+        is KeymapResult.Pending -> true
+        is KeymapResult.InvalidInput -> true
+        else -> false
+    }
+
+    private fun effectiveResult(result: KeymapResult): KeymapResult =
+        if (result is KeymapResult.ContextChanged) effectiveResult(result.current) else result
 
     private fun nextEventId(): InputEventId {
         lastEventId += 1

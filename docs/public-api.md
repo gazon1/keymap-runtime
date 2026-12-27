@@ -193,11 +193,16 @@ Adapter guarantees:
   key press reaches the runtime at most once.
 - Only claimed events are consumed; every other event stays available to the
   regular input handling of the subtree.
-- Key-up and auto-repeat events are not submitted as strokes.
+- Key-up events are not submitted to the runtime, and an auto-repeat is
+  detected by the keys that are currently held down: a repeated key-down does
+  not advance a sequence and does not cancel a pending timeout.
 - When the modifier leaves the composition, the pending sequence is cancelled
   and the pending timeout job is disposed.
 - A pending sequence is resolved by the timeout of the host supplied monotonic
   clock, never by wall-clock time.
+- An expired pending sequence is resolved before the next key event is
+  processed: the adapter advances the runtime clock, dispatches the outcome of
+  the expired sequence, and only then submits the new event.
 
 Lifecycle boundaries:
 
@@ -304,15 +309,16 @@ The following points deserve an explicit note.
    emit it, because the prefix behaviour is fully specified and a warning per
    prefix pair would be noise. The contract stays authoritative; only the
    diagnostic is omitted.
-2. **`ContextChanged` also carries the implicit timeout.** The contract
-   describes `ContextChanged(cancellation, current)` for a context change. The
-   same wrapper is used when an event arrives at or after the deadline of a
-   pending sequence: the pending sequence is resolved or cancelled first, its
-   outcome is reported in `cancellation` (including the fallback action of a
-   shorter complete binding), and the current event is processed against an
-   empty sequence state. The adapter therefore has exactly one place where a
-   fallback action and the result of the current event are reported together,
-   and the claimed flag keeps delegating to the current result, as specified.
+2. **A timeout is resolved before the next event is processed.** The contract
+   describes `ContextChanged(cancellation, current)` for a context change
+   only, and the implementation follows that rule: `ContextChanged` is never
+   used for an expired sequence. The adapter resolves an expired sequence in a
+   separate step before it submits the next event. It calls `advanceTime` with
+   the current host time, dispatches the resolved action or the fallback of
+   the cancelled sequence, and only then processes the new event against an
+   empty sequence state. The claimed flag of the new event therefore never
+   depends on the outcome of the expired sequence, and a fallback of a
+   shorter complete binding is never lost.
 3. **Diagnostics of a rejected replacement** are returned by
    `replaceConfig` in the same order as the validation of the initial
    configuration: scope path, then sequence, then diagnostic kind.

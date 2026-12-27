@@ -194,10 +194,20 @@ internal class BuilderState {
     var strict: Boolean = false
 
     fun declareScope(id: String, parent: String?, block: ScopeBuilderScope.() -> Unit) {
-        val scope = scopes.getOrPut(id) { MutableScope(id, parent) }
-        if (parent != null) {
-            scope.parentId = parent
+        if (scopes.containsKey(id)) {
+            report(
+                KeymapDiagnostic(
+                    severity = DiagnosticSeverity.ERROR,
+                    kind = ConflictKind.INVALID_SCOPE_TREE,
+                    scopeId = ScopeId(id),
+                    sequence = null,
+                    message = "Scope id '$id' is declared more than once",
+                ),
+            )
+            return
         }
+        val scope = MutableScope(id, parent)
+        scopes[id] = scope
         ScopeBuilderScope(this, id).block()
     }
 

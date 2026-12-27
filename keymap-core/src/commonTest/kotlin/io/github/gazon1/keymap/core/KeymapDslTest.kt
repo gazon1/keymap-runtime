@@ -90,4 +90,79 @@ class KeymapDslTest {
             }
         }
     }
+
+    @Test
+    fun `should fail fast on a duplicate scope declaration`() {
+        assertFailsWith<IllegalArgumentException> {
+            keymap {
+                scope("global") {
+                    bind("Ctrl+K", action = "tasks.create")
+                }
+                scope("global") {
+                    bind("Ctrl+J", action = "tasks.open")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `should report a duplicate scope declaration of a draft and keep the first one`() {
+        val draft = keymapDraft {
+            scope("global") {
+                bind("Ctrl+K", action = "tasks.create")
+            }
+            scope("global") {
+                bind("Ctrl+J", action = "tasks.open")
+            }
+        }
+
+        draft.isValid shouldBe false
+        draft.diagnostics.map { it.kind } shouldContainExactly listOf(ConflictKind.INVALID_SCOPE_TREE)
+        draft.config.scopes.single().bindings.map { it.actionId.value } shouldContainExactly
+            listOf("tasks.create")
+    }
+
+    @Test
+    fun `should not merge a repeated scope declaration with another parent`() {
+        val draft = keymapDraft {
+            scope("global") {
+                bind("Ctrl+K", action = "tasks.create")
+            }
+            scope("child", parent = "global") {
+                bind("Enter", action = "tasks.edit")
+            }
+            scope("global", parent = "child") {
+                bind("Ctrl+J", action = "tasks.open")
+            }
+        }
+
+        draft.isValid shouldBe false
+        draft.config.scope(ScopeId("global"))?.parentId shouldBe null
+        draft.config.scope(ScopeId("global"))?.bindings?.map { it.actionId.value } shouldContainExactly
+            listOf("tasks.create")
+        draft.config.scope(ScopeId("child"))?.parentId shouldBe ScopeId("global")
+    }
+
+    @Test
+    fun `should report duplicate scope ids of a specification`() {
+        val draft = keymapFrom(
+            KeymapSpec(
+                scopes = listOf(
+                    ScopeSpec(
+                        id = "global",
+                        bindings = listOf(BindingSpec.ByNotation("Ctrl+K", "tasks.create")),
+                    ),
+                    ScopeSpec(
+                        id = "global",
+                        bindings = listOf(BindingSpec.ByNotation("Ctrl+J", "tasks.open")),
+                    ),
+                ),
+            ),
+        )
+
+        draft.isValid shouldBe false
+        draft.diagnostics.map { it.kind } shouldContainExactly listOf(ConflictKind.INVALID_SCOPE_TREE)
+        draft.config.scopes.single().bindings.map { it.actionId.value } shouldContainExactly
+            listOf("tasks.create")
+    }
 }

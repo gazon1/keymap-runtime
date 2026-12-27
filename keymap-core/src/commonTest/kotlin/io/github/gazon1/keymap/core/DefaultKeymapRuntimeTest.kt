@@ -240,4 +240,137 @@ class DefaultKeymapRuntimeTest {
 
         runtime.continuationCandidates().map { it.toNotation() } shouldBe listOf("Space t c")
     }
+
+    @Test
+    fun `should expire the pending sequence at the deadline`() {
+        val runtime = runtime()
+        runtime.press("Space", nowMillis = 100, eventId = 1)
+
+        runtime.advanceTime(599) shouldBe KeymapResult.Unmatched
+        runtime.advanceTime(600) shouldBe
+            KeymapResult.Resolved(ActionId.of("help.open"), parseKeySequence("Space"))
+    }
+
+    @Test
+    fun `should not report a context change when the deadline expired`() {
+        val runtime = runtime()
+        runtime.press("Space", nowMillis = 100, eventId = 1)
+
+        val result = runtime.press("Enter", nowMillis = 600, eventId = 2)
+
+        result shouldBe KeymapResult.Cancelled(
+            reason = CancelReason.TIMEOUT_WITHOUT_FALLBACK,
+            fallbackActionId = ActionId.of("help.open"),
+        )
+        result.claimed shouldBe false
+    }
+
+    @Test
+    fun `should resolve the expired sequence before an event with a changed context`() {
+        val runtime = runtime()
+        runtime.press("Space", nowMillis = 100, eventId = 1)
+
+        runtime.advanceTime(600) shouldBe
+            KeymapResult.Resolved(ActionId.of("help.open"), parseKeySequence("Space"))
+        runtime.press("Enter", nowMillis = 600, eventId = 2, contextId = ContextId("other")) shouldBe
+            KeymapResult.Resolved(ActionId.of("tasks.edit"), parseKeySequence("Enter"))
+    }
+
+    @Test
+    fun `should not observe mutations of the source configuration`() {
+        val bindings = mutableListOf(
+            Binding(parseKeySequence("Ctrl+K"), ActionId.of("tasks.create")),
+        )
+        val scopes = mutableListOf(ScopeDefinition(ScopeId("global"), null, bindings))
+        val runtime = DefaultKeymapRuntime(KeymapConfig(scopes))
+
+        bindings.clear()
+        scopes.clear()
+
+        runtime.press("Ctrl+K", nowMillis = 100, eventId = 1) shouldBe
+            KeymapResult.Resolved(ActionId.of("tasks.create"), parseKeySequence("Ctrl+K"))
+    }
+
+    @Test
+    fun `should not expose the collections of the active configuration`() {
+        val runtime = runtime()
+        val active = runtime.activeConfig
+
+        @Suppress("UNCHECKED_CAST")
+        (active.scopes as MutableList<ScopeDefinition>).clear()
+
+        runtime.press("Ctrl+K", nowMillis = 100, eventId = 1) shouldBe
+            KeymapResult.Resolved(ActionId.of("tasks.create"), parseKeySequence("Ctrl+K"))
+    }
+
+    @Test
+    fun `should own the configuration of a replacement`() {
+        val bindings = mutableListOf(
+            Binding(parseKeySequence("Ctrl+K"), ActionId.of("tasks.create")),
+        )
+        val scopes = mutableListOf(ScopeDefinition(ScopeId("global"), null, bindings))
+        val runtime = runtime()
+
+        runtime.replaceConfig(KeymapConfig(scopes)).isValid shouldBe true
+        bindings.clear()
+        scopes.clear()
+
+        runtime.press("Ctrl+K", nowMillis = 100, eventId = 1) shouldBe
+            KeymapResult.Resolved(ActionId.of("tasks.create"), parseKeySequence("Ctrl+K"))
+    }
+
+    @Test
+    fun `should not observe mutations of the strokes of a pending sequence`() {
+        val modifiers = mutableSetOf(Modifier.CTRL)
+        val stroke = KeyStroke(KeyId.character('k'.code), modifiers)
+        val runtime = DefaultKeymapRuntime(
+            KeymapConfig(
+                listOf(
+                    ScopeDefinition(
+                        ScopeId("global"),
+                        null,
+                        listOf(
+                            Binding(KeySequence(listOf(stroke)), ActionId.of("tasks.create")),
+                            Binding(
+                                KeySequence(
+                                    listOf(stroke, KeyStroke(KeyId.character('x'.code))),
+                                ),
+                                ActionId.of("tasks.createAll"),
+                            ),
+                        ),
+                    ),
+                ),
+                prefixTimeoutMillis = 500,
+            ),
+        )
+        runtime.process(
+            input = KeyInput(InputEventId(1), stroke),
+            scopePath = globalPath,
+            context = context,
+            nowMillis = 100,
+        )
+
+        modifiers.clear()
+
+        runtime.pending?.sequence shouldBe
+            KeySequence(listOf(KeyStroke(KeyId.character('k'.code), setOf(Modifier.CTRL))))
+    }
+
+    @Test
+    fun `should keep the pending sequence when a replacement is rejected`() {
+        val runtime = runtime()
+        runtime.press("Space", nowMillis = 100, eventId = 1)
+        val invalid = config.copy(
+            scopes = listOf(global.copy(bindings = global.bindings + global.bindings.first())),
+        )
+
+        runtime.replaceConfig(invalid).isValid shouldBe false
+
+        runtime.pending shouldBe PendingSequence(
+            sequence = parseKeySequence("Space"),
+            scopePath = globalPath,
+            scopeId = ScopeId("global"),
+            deadlineMillis = 600,
+        )
+    }
 }

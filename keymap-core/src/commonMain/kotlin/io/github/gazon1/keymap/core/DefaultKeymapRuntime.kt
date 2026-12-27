@@ -7,17 +7,21 @@ package io.github.gazon1.keymap.core
  * event is always processed against one snapshot, and a replacement is
  * published synchronously.
  *
- * @param config initial configuration; it is validated on construction.
+ * The runtime owns its snapshot: the configuration is copied on construction
+ * and on every replacement, so later mutations of the collections the caller
+ * passed in cannot change the active configuration.
+ *
+ * @param config initial configuration; it is copied and validated on construction.
  * @throws IllegalArgumentException when the initial configuration is invalid.
  */
 public class DefaultKeymapRuntime(config: KeymapConfig) : KeymapRuntime {
-    private var config: KeymapConfig = config
+    private var config: KeymapConfig = config.ownedCopy()
     private var version: Long = 1L
     private var pendingState: PendingState? = null
     private val seenEventIds: LinkedHashSet<InputEventId> = LinkedHashSet()
 
     init {
-        val validation = KeymapValidator.validate(config)
+        val validation = KeymapValidator.validate(this.config)
         require(validation.isValid) {
             "Initial configuration is invalid: " + validation.errors.joinToString { it.message }
         }
@@ -25,10 +29,15 @@ public class DefaultKeymapRuntime(config: KeymapConfig) : KeymapRuntime {
 
     override val configVersion: Long get() = version
 
-    override val activeConfig: KeymapConfig get() = config
+    override val activeConfig: KeymapConfig get() = config.ownedCopy()
 
     override val pending: PendingSequence? get() = pendingState?.let {
-        PendingSequence(it.sequence, it.scopePath, it.scopeId, it.deadlineMillis)
+        PendingSequence(
+            sequence = it.sequence.ownedCopy(),
+            scopePath = it.scopePath.ownedCopy(),
+            scopeId = it.scopeId,
+            deadlineMillis = it.deadlineMillis,
+        )
     }
 
     override fun process(
@@ -48,23 +57,18 @@ public class DefaultKeymapRuntime(config: KeymapConfig) : KeymapRuntime {
         }
 
         val pending = pendingState
+        if (pending != null && nowMillis >= pending.deadlineMillis) {
+            pendingState = null
+            return KeymapResult.Cancelled(
+                reason = CancelReason.TIMEOUT_WITHOUT_FALLBACK,
+                fallbackActionId = fallbackActionOf(pending),
+            )
+        }
         if (pending != null && (pending.context != context || pending.scopePath != scopePath)) {
             pendingState = null
             val current = resolve(input.stroke, scopePath, context, null, nowMillis)
             return KeymapResult.ContextChanged(
                 cancellation = KeymapResult.Cancelled(CancelReason.CONTEXT_CHANGED),
-                current = current,
-            )
-        }
-        if (pending != null && nowMillis >= pending.deadlineMillis) {
-            pendingState = null
-            val timeout = timeoutResult(pending)
-            val current = resolve(input.stroke, scopePath, context, null, nowMillis)
-            return KeymapResult.ContextChanged(
-                cancellation = KeymapResult.Cancelled(
-                    reason = CancelReason.TIMEOUT_WITHOUT_FALLBACK,
-                    fallbackActionId = (timeout as? KeymapResult.Resolved)?.actionId,
-                ),
                 current = current,
             )
         }
@@ -90,11 +94,12 @@ public class DefaultKeymapRuntime(config: KeymapConfig) : KeymapRuntime {
     }
 
     override fun replaceConfig(config: KeymapConfig): ValidationResult {
-        val validation = KeymapValidator.validate(config)
+        val candidate = config.ownedCopy()
+        val validation = KeymapValidator.validate(candidate)
         if (!validation.isValid) {
             return validation
         }
-        this.config = config
+        this.config = candidate
         version += 1
         pendingState = null
         return validation
@@ -102,7 +107,7 @@ public class DefaultKeymapRuntime(config: KeymapConfig) : KeymapRuntime {
 
     override fun continuationCandidates(): List<KeySequence> {
         val pending = pendingState ?: return emptyList()
-        return candidates(pending.scopePath, pending.sequence)
+        return candidates(pending.scopePath, pending.sequence).map { it.ownedCopy() }
     }
 
     private fun resolve(
@@ -125,12 +130,12 @@ public class DefaultKeymapRuntime(config: KeymapConfig) : KeymapRuntime {
             )
         }
 
-        val newSequence = KeySequence(matchedSoFar + stroke)
+        val newSequence = KeySequence(matchedSoFar + stroke.ownedCopy())
         if (match.hasLongerCandidates) {
             val deadline = nowMillis + config.prefixTimeoutMillis
             pendingState = PendingState(
                 sequence = newSequence,
-                scopePath = scopePath,
+                scopePath = scopePath.ownedCopy(),
                 scopeId = match.scopeId,
                 context = context,
                 deadlineMillis = deadline,

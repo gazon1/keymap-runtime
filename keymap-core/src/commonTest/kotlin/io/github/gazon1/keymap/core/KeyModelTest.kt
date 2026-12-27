@@ -53,4 +53,19 @@ class KeyModelTest {
         assertFailsWith<IllegalArgumentException> { parseKeySequence("") }
         assertFailsWith<IllegalArgumentException> { parseKeySequence("Hyper+K") }
     }
+
+    @Test
+    fun `should parse a supplementary unicode character key`() {
+        parseKeySequence("😀") shouldBe KeySequence(
+            listOf(KeyStroke(KeyId.character(0x1F600))),
+        )
+    }
+
+    @Test
+    fun `should reject malformed modifier separators`() {
+        assertFailsWith<IllegalArgumentException> { parseKeySequence("Ctrl++K") }
+        assertFailsWith<IllegalArgumentException> { parseKeySequence("+K") }
+        assertFailsWith<IllegalArgumentException> { parseKeySequence("Ctrl+") }
+        assertFailsWith<IllegalArgumentException> { parseKeySequence("K+") }
+    }
 }
