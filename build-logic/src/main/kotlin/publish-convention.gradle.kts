@@ -43,7 +43,17 @@ afterEvaluate {
 
 // https://vanniktech.github.io/gradle-maven-publish-plugin/
 configure<MavenPublishBaseExtension> {
-    signAllPublications()
+    // Signing is optional. JitPack builds this repository without signing
+    // credentials, and an unconditional signing task fails the whole build
+    // with "has no configured signatory", so the artifacts never reach a
+    // consumer. Sign only when the credentials are actually there; a build
+    // that publishes to Maven Central still signs.
+    val signingCredentialsPresent =
+        providers.gradleProperty("signingInMemoryKey").isPresent ||
+            providers.environmentVariable("ORG_GRADLE_PROJECT_signingInMemoryKey").isPresent
+    if (signingCredentialsPresent) {
+        signAllPublications()
+    }
     publishToMavenCentral()
 
     logger.debug(
