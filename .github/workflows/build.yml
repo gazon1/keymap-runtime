@@ -6,7 +6,6 @@ on:
     paths-ignore:
       - AGENTS.md
   pull_request:
-    branches: [ main ]
     paths-ignore:
       - AGENTS.md
   workflow_dispatch:
@@ -80,6 +79,45 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           report_type: test_results
+
+  targets:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: android
+            tasks: ":keymap-core:assembleDebug :keymap-compose:assembleDebug"
+          - target: jvm-desktop
+            tasks: ":keymap-core:jvmTest :keymap-compose:jvmTest"
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK ${{ env.JVM_VERSION }}
+        uses: actions/setup-java@v5
+        with:
+          java-version: ${{ env.JVM_VERSION }}
+          distribution: ${{ env.JVM_DISTRIBUTION }}
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Set up Android SDK
+        if: matrix.target == 'android'
+        uses: android-actions/setup-android@v4
+
+      - name: Build ${{ matrix.target }}
+        run: ./gradlew ${{ matrix.tasks }}
 
   dependency-submission:
     runs-on: ubuntu-latest
