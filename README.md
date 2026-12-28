@@ -88,3 +88,26 @@ The build covers the Android and the JVM Desktop targets.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## JitPack
+
+The library is published as two separate modules. Add JitPack to dependency
+resolution and select the modules your application uses:
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        mavenCentral()
+        maven("https://jitpack.io")
+    }
+}
+
+dependencies {
+    implementation("com.github.gazon1.keymap-runtime:keymap-core:<version>")
+    implementation("com.github.gazon1.keymap-runtime:keymap-compose:<version>")
+}
+```
+
+Use an immutable release tag such as `v0.1.0` as the dependency version.
+See [Releases](docs/releases.md) for the automated release and publication
+policy.

@@ -1,0 +1,8 @@
+# JitPack publishes the two Kotlin Multiplatform modules from this repository.
+# The module coordinates are:
+#   com.github.gazon1.keymap-runtime:keymap-core:<tag>
+#   com.github.gazon1.keymap-runtime:keymap-compose:<tag>
+jdk:
+  - openjdk25
+install:
+  - ./gradlew -Pgroup="$GROUP.$ARTIFACT" -Pversion="$VERSION" clean build publishToMavenLocal
